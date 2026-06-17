@@ -109,6 +109,33 @@ comparison suite consumes those splits directly (see below), and the browser
 flight explorer payloads are exported by
 `python3 -m models.aircraft6dof.flight_explorer_export`.
 
+## Quadrotor Real Data
+
+The quadrotor motion-capture dataset is registered as `quad_mocap_6_12_26`
+(Qualisys mocap pose + ArduPilot ESC RPM, 240 Hz NED grid).
+
+```bash
+./results.py canonicalize-dataset quad_mocap_6_12_26
+./results.py check-data quad_mocap_6_12_26
+```
+
+`canonicalize-dataset` reads the raw Qualisys bag and ArduPilot BIN from
+`QuadData/`, aligns their independent clocks via cross-correlation of angular
+rates, resamples to a 240 Hz NED grid, and writes the committed NPZ splits under
+`data/`. Reading the bag requires ROS 2 sourced first:
+`source /opt/ros/lyrical/setup.bash`. See
+`dataset_tools/quad_mocap_6_12_26/README.md` for full dataset details.
+
+To run the grey-box system identification on the committed dataset (no raw logs
+or ROS needed):
+
+```bash
+.venv/bin/python -m models.quadrotor6dof.comparison_suite
+```
+
+See `models/quadrotor6dof/README.md` for the identified parameters and model
+description.
+
 ## Method Contributions
 
 Method contributions are split from benchmark-result generation:
