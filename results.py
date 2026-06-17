@@ -278,6 +278,9 @@ def process_dataset(args: argparse.Namespace) -> None:
 
 
 def canonicalize_dataset(args: argparse.Namespace) -> None:
+    if args.dataset_id == "quad_mocap_6_12_26":
+        run([sys.executable, "-m", "dataset_tools.quad_mocap_6_12_26.segment"])
+        return
     if args.dataset_id != SPORTCUB_DATASET_ID:
         raise SystemExit(f"unknown dataset canonicalizer: {args.dataset_id}")
     command = [
@@ -439,6 +442,7 @@ def check_setup(_args: argparse.Namespace) -> None:
     ]
     run([sys.executable, "-m", "py_compile", *py_files])
     run([sys.executable, "-m", "dataset_tools.validate_dataset", str(DATASET_TOOLS / SPORTCUB_DATASET_ID)])
+    run([sys.executable, "-m", "dataset_tools.validate_dataset", str(DATASET_TOOLS / "quad_mocap_6_12_26")])
     run([sys.executable, "-m", "dataset_tools.validate_format", "--allow-empty"])
     registered_methods = all_method_metadata(METHOD_CODE / "plugins")
     if not registered_methods:
