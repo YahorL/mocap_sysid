@@ -1,35 +1,43 @@
 [
   {
     "max_abs_alpha_deg": null,
-    "max_abs_theta_deg": 87.93254741085288,
-    "max_speed_mps": 39.26626599868134,
-    "min_speed_mps": 13.074066729890857,
+    "max_abs_theta_deg": 5.999772346661296,
+    "max_speed_mps": 0.7883772078651423,
+    "min_speed_mps": 0.6788653512492397,
     "mode": "6-DOF open-loop maneuver",
-    "vertical_extent_m": 266.04853
+    "vertical_extent_m": 0.8998200000000001
   },
   {
     "max_abs_alpha_deg": null,
-    "max_abs_theta_deg": 83.2013593713718,
-    "max_speed_mps": 25.72856979186237,
-    "min_speed_mps": 3.960784740479644,
+    "max_abs_theta_deg": 7.369135978769193,
+    "max_speed_mps": 1.1380351390898114,
+    "min_speed_mps": 0.6672557203422702,
     "mode": "6-DOF sine-sweep maneuver",
-    "vertical_extent_m": 107.07687
+    "vertical_extent_m": 1.17798
   },
   {
     "max_abs_alpha_deg": null,
-    "max_abs_theta_deg": 89.35795994989714,
-    "max_speed_mps": 29.491256085667334,
-    "min_speed_mps": 3.8547928457545564,
+    "max_abs_theta_deg": 21.99916028500024,
+    "max_speed_mps": 1.5575623154710914,
+    "min_speed_mps": 0.9185558925142729,
     "mode": "6-DOF aggressive nonlinear stall maneuver",
-    "vertical_extent_m": 162.86352000000002
+    "vertical_extent_m": 2.99988
   },
   {
     "max_abs_alpha_deg": null,
-    "max_abs_theta_deg": 88.39165199957927,
-    "max_speed_mps": 36.577874935806044,
-    "min_speed_mps": 3.9424558023486274,
+    "max_abs_theta_deg": 2.999889939667167,
+    "max_speed_mps": 0.7202127064840941,
+    "min_speed_mps": 0.6768588148749425,
     "mode": "6-DOF local trim-grid small-deviation maneuver",
-    "vertical_extent_m": 135.75637
+    "vertical_extent_m": 0.59998
+  },
+  {
+    "max_abs_alpha_deg": null,
+    "max_abs_theta_deg": 36.27255451870946,
+    "max_speed_mps": 6.4535814969194645,
+    "min_speed_mps": 0.5644228621783064,
+    "mode": "Quadrotor motion-capture 6DOF dataset, 2026-06-12",
+    "vertical_extent_m": 5.75288
   },
   {
     "max_abs_alpha_deg": null,

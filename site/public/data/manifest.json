@@ -4,10 +4,7 @@
       "generator": "models.aircraft6dof.generate_dataset",
       "id": "aircraft_6dof_open_loop",
       "local_data_dir": "work/data/aircraft_6dof_open_loop",
-      "local_data_files": {
-        "train": "work/data/aircraft_6dof_open_loop/train.npz",
-        "validation": "work/data/aircraft_6dof_open_loop/validation.npz"
-      },
+      "local_data_files": {},
       "model_family": "aircraft6dof",
       "observation_type": "direct_state_and_pose",
       "source_type": "synthetic_simulation",
@@ -19,10 +16,7 @@
       "generator": "models.aircraft6dof.generate_dataset",
       "id": "aircraft_6dof_sine_sweep",
       "local_data_dir": "work/data/aircraft_6dof_sine_sweep",
-      "local_data_files": {
-        "train": "work/data/aircraft_6dof_sine_sweep/train.npz",
-        "validation": "work/data/aircraft_6dof_sine_sweep/validation.npz"
-      },
+      "local_data_files": {},
       "model_family": "aircraft6dof",
       "observation_type": "direct_state_and_pose",
       "source_type": "synthetic_simulation",
@@ -34,10 +28,7 @@
       "generator": "models.aircraft6dof.generate_dataset",
       "id": "aircraft_6dof_aggressive",
       "local_data_dir": "work/data/aircraft_6dof_aggressive",
-      "local_data_files": {
-        "train": "work/data/aircraft_6dof_aggressive/train.npz",
-        "validation": "work/data/aircraft_6dof_aggressive/validation.npz"
-      },
+      "local_data_files": {},
       "model_family": "aircraft6dof",
       "observation_type": "direct_state_and_pose",
       "source_type": "synthetic_simulation",
@@ -49,16 +40,50 @@
       "generator": "models.aircraft6dof.generate_dataset",
       "id": "aircraft_6dof_trim_grid",
       "local_data_dir": "work/data/aircraft_6dof_trim_grid",
-      "local_data_files": {
-        "train": "work/data/aircraft_6dof_trim_grid/train.npz",
-        "validation": "work/data/aircraft_6dof_trim_grid/validation.npz"
-      },
+      "local_data_files": {},
       "model_family": "aircraft6dof",
       "observation_type": "direct_state_and_pose",
       "source_type": "synthetic_simulation",
       "status": "generated",
       "tags": [],
       "title": "6-DOF local trim-grid small-deviation maneuver"
+    },
+    {
+      "airframe": "quadrotor (ArduPilot X-frame)",
+      "canonical_archive": null,
+      "collection_date": "2026-06-12",
+      "id": "quad_mocap_6_12_26",
+      "input_units": "rpm",
+      "inputs": [
+        "motor1",
+        "motor2",
+        "motor3",
+        "motor4"
+      ],
+      "local_data_dir": "data",
+      "local_data_files": {
+        "train": "data/quad_mocap_6_12_26_train.npz",
+        "validation": "data/quad_mocap_6_12_26_validation.npz"
+      },
+      "model_family": "quadrotor6dof",
+      "notes": "Motor inputs are ESC RPM (motors 1-4 on RCOU C9-C12). Mocap pose from Qualisys (/drone1/odom); velocities derived by differentiation. Clock alignment by gyro/mocap-rate cross-correlation.",
+      "observation_type": "mocap_position_attitude",
+      "outputs": [
+        "position_enu",
+        "quaternion_wxyz"
+      ],
+      "sample_rate_hz": 240,
+      "source_type": "real_mocap",
+      "status": "provisional",
+      "temporary_source": {
+        "accessed_utc": "2026-06-16",
+        "bytes": null,
+        "provided_by": "local QuadData logs; raw deleted after conversion, pending durable upload",
+        "provider": "local_capture",
+        "sha256": null,
+        "url": "https://example.invalid/quad_mocap_6_12_26-pending-upload"
+      },
+      "title": "Quadrotor motion-capture 6DOF dataset, 2026-06-12"
     },
     {
       "airframe": "HobbyZone Sport Cub S 2",
@@ -149,8 +174,8 @@
     "method_traces": "method_traces.json",
     "playback": "playback.json"
   },
-  "generated_at": "2026-06-12T06:19:10.497592+00:00",
-  "git_sha": "75e8f05997db3a07ef75245047bd3080b7bcaac5",
+  "generated_at": "2026-06-17T03:58:55.288017+00:00",
+  "git_sha": "3b5a95d92ca245415401953781ada01e8a410ef7",
   "method_registry": [
     {
       "description": "Built-in 6DOF baseline dispatched by models/aircraft6dof/comparison_suite.py.",
@@ -533,7 +558,8 @@
     "validation_score": "Mean state NRMSE over open-loop validation rollouts; lower is better."
   },
   "model_families": [
-    "aircraft6dof"
+    "aircraft6dof",
+    "quadrotor6dof"
   ],
   "scenarios": [
     {
@@ -559,6 +585,14 @@
       "method_result_count": 16,
       "model_family": "aircraft6dof",
       "title": "6-DOF local trim-grid small-deviation maneuver"
+    },
+    {
+      "dataset_status": "provisional",
+      "id": "quad_mocap_6_12_26",
+      "method_result_count": 1,
+      "model_family": "quadrotor6dof",
+      "source_type": "real_mocap",
+      "title": "Quadrotor motion-capture 6DOF dataset, 2026-06-12"
     },
     {
       "dataset_status": "provisional",
