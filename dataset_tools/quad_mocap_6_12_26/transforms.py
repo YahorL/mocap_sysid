@@ -55,3 +55,36 @@ def quat_body_enu_to_body_ned(quat_wxyz: np.ndarray) -> np.ndarray:
         out[k] = quat_from_rotation(R_ned)
     out *= np.sign(out[:, :1] + 1e-12)
     return out
+
+
+def _moving_average(values: np.ndarray, window: int) -> np.ndarray:
+    if window <= 1:
+        return values
+    kernel = np.ones(window) / window
+    pad = window // 2
+    padded = np.pad(values, ((pad, pad), (0, 0)), mode="edge")
+    return np.stack([np.convolve(padded[:, c], kernel, mode="valid")[: len(values)]
+                     for c in range(values.shape[1])], axis=1)
+
+
+def derive_state(t: np.ndarray, pos_ned: np.ndarray, quat_ned: np.ndarray,
+                 smooth_window: int = 7) -> np.ndarray:
+    """Build the 13-state [pos, body vel, quat, body rates] from NED pose.
+
+    Velocities come from differentiating smoothed NED position, then rotating
+    into the body frame. Body rates come from the quaternion stream.
+    """
+    from .align import body_rates_from_quat
+
+    n = len(t)
+    pos_s = _moving_average(pos_ned, smooth_window)
+    vel_ned = np.gradient(pos_s, t, axis=0)
+    pqr = body_rates_from_quat(t, quat_ned)
+    state = np.zeros((n, 13))
+    state[:, 0:3] = pos_ned
+    for k in range(n):
+        R = quat_to_rotation(quat_ned[k])             # body -> NED
+        state[k, 3:6] = R.T @ vel_ned[k]              # NED vel -> body vel
+    state[:, 6:10] = quat_ned
+    state[:, 10:13] = pqr
+    return state
