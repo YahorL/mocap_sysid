@@ -186,13 +186,35 @@ def main() -> int:
     # k_thrust/inertia/k_torque scale linearly with it.
     ap.add_argument("--mass", type=float, default=1.0,
                     help="assumed airframe mass (kg) anchoring the scale")
+    ap.add_argument("--results-dir", type=Path, default=Path("results"),
+                    help="write the leaderboard CSV and prediction traces here")
     args = ap.parse_args()
+    import time
     train = load_quad_split(args.train)
     val = load_quad_split(args.validation)
+    t0, c0 = time.perf_counter(), time.process_time()
     result = fit_quad_greybox(train["x"], train["rpm"], train["dt"],
                               mass=args.mass, max_nfev=args.max_nfev)
+    train_elapsed_s = time.perf_counter() - t0
+    train_cpu_s = time.process_time() - c0
     cfg = gb.theta_to_config(result["theta"])
+    r0 = time.perf_counter()
     metrics = evaluate(val, result["theta"])
+    rollout_elapsed_s = time.perf_counter() - r0
+
+    val_names = _segment_names(args.validation)
+    row = build_row(result["theta"], val_split=val,
+                    validation_score=metrics["nrmse_overall"],
+                    train_elapsed_s=train_elapsed_s, train_cpu_s=train_cpu_s,
+                    rollout_elapsed_s=rollout_elapsed_s,
+                    train_samples=int(train["x"].shape[0]))
+    args.results_dir.mkdir(parents=True, exist_ok=True)
+    write_results([row], args.results_dir / f"{DATASET_ID}_method_comparison.csv")
+    write_method_traces(val, result["theta"],
+                        args.results_dir / f"{DATASET_ID}_method_traces.json",
+                        segment_names=val_names)
+    print(f"wrote {args.results_dir / (DATASET_ID + '_method_comparison.csv')}")
+    print(f"wrote {args.results_dir / (DATASET_ID + '_method_traces.json')}")
     th = dict(zip(gb.THETA_NAMES, result["theta"]))
     print(f"Assumed mass anchor: {args.mass} kg (pass --mass <weighed kg> for absolute scale)")
     print("Identified quad parameters (k_thrust/k_torque/inertia are conditional on the mass anchor):")
