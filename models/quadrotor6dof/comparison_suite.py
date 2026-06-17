@@ -125,13 +125,15 @@ def build_row(theta: np.ndarray, val_split: dict, validation_score: float,
 def quad_state_segment_to_web(t: np.ndarray, x: np.ndarray, rpm: np.ndarray, name: str) -> dict:
     """Convert a predicted NED state segment to an ENU pose dict for the viewer.
 
-    Position NED [x_n,y_e,z_d] -> ENU [y_e, x_n, -z_d] (absolute, so it aligns
-    with the truth pose track). Quaternion body->NED -> body->ENU. Strided to
-    WEB_TRACE_MAX_POINTS so payloads stay small.
+    Position NED [x_n,y_e,z_d] -> ENU [y_e, x_n, -z_d], then zeroed to the
+    segment start so the trace is segment-relative (matching the truth track
+    convention where each segment starts at [0,0,0]). Quaternion body->NED ->
+    body->ENU. Strided to WEB_TRACE_MAX_POINTS so payloads stay small.
     """
     stride = max(1, int(np.ceil(len(t) / WEB_TRACE_MAX_POINTS)))
     t = t[::stride]; x = x[::stride]; rpm = rpm[::stride]
     position = np.column_stack([x[:, 1], x[:, 0], -x[:, 2]])
+    position = position - position[0]
     quat = np.asarray([quat_wxyz_from_rotation(NED_TO_ENU @ rotation_body_to_inertial(q))
                        for q in x[:, 6:10]])
     return {
