@@ -1,9 +1,14 @@
 # dataset_tools/quad_mocap_6_12_26/tests/test_raw_io_bin.py
 from pathlib import Path
 import numpy as np
+import pytest
 from dataset_tools.quad_mocap_6_12_26 import raw_io
 
 BIN = Path("QuadData/00000001.BIN")
+
+pytestmark = pytest.mark.skipif(
+    not BIN.exists(), reason="raw QuadData logs removed after conversion"
+)
 
 def test_read_bin_motors_and_gyro():
     log = raw_io.read_bin(BIN)

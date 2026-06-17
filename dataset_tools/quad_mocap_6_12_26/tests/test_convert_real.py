@@ -1,7 +1,14 @@
 # dataset_tools/quad_mocap_6_12_26/tests/test_convert_real.py
 from pathlib import Path
 import numpy as np
+import pytest
 from dataset_tools.quad_mocap_6_12_26 import convert
+
+BIN = Path("QuadData/00000001.BIN")
+
+pytestmark = pytest.mark.skipif(
+    not BIN.exists(), reason="raw QuadData logs removed after conversion"
+)
 
 
 def test_convert_real_logs():
