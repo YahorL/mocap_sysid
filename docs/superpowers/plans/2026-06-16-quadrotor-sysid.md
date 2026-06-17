@@ -780,7 +780,9 @@ MOCAP_NAMES = ("x_n", "y_e", "z_d", "q_w", "q_x", "q_y", "q_z")
 POSE_NAMES = ("x_e", "y_n", "z_u", "q_w", "q_x", "q_y", "q_z")
 EULER_NAMES = ("phi", "theta", "psi")
 MAX_GAP_S = 0.06
-GAP_DILATION_S = 0.30
+GAP_DILATION_S = 0.05   # edge margin around gaps; 0.30 would over-invalidate this
+                        # gappy data (236 gaps >0.06 s). 0.05 s > the derive_state
+                        # smoothing window, so it still masks gap-edge bleed.
 
 
 def _gap_mask(grid, t_src, max_gap_s, dilation_s):
@@ -1048,20 +1050,40 @@ from .convert import (
 DATA_DIR = Path("data")
 
 
-def _windows(n: int, win: int):
-    return [(s, s + win) for s in range(0, n - win + 1, win)]
+def _valid_windows(valid: np.ndarray, win: int) -> list[tuple[int, int]]:
+    """Fixed-length windows packed INSIDE each contiguous run of valid samples.
+
+    The real mocap is ~56% valid in ~61 fragments (median run ~0.49 s), so fixed-grid
+    tiling of the whole timeline wastes most usable data. Instead, walk each contiguous
+    valid run and chop it into back-to-back `win`-length windows; runs shorter than
+    `win` contribute nothing. Every returned window is therefore fully valid.
+    """
+    out: list[tuple[int, int]] = []
+    n = len(valid)
+    s = 0
+    while s < n:
+        if not valid[s]:
+            s += 1
+            continue
+        e = s
+        while e < n and valid[e]:
+            e += 1
+        k = s
+        while k + win <= e:
+            out.append((k, k + win))
+            k += win
+        s = e
+    return out
 
 
-def build_splits(record: dict, window_s: float = 4.0, val_fraction: float = 0.3) -> dict:
+def build_splits(record: dict, window_s: float = 2.0, val_fraction: float = 0.3) -> dict:
     win = int(round(window_s * SAMPLE_RATE_HZ))
     x, ctrl = record["x"], record["control_meas"]
     mocap, pose, euler = record["mocap"], record["pose"], record["euler"]
     valid, t = record["valid_mask"], record["time_s"]
 
     segs = []
-    for s, e in _windows(len(t), win):
-        if not valid[s:e].all():            # skip windows spanning a mocap gap
-            continue
+    for s, e in _valid_windows(valid, win):
         if not np.isfinite(x[s:e]).all():
             continue
         segs.append((s, e))
