@@ -25,7 +25,7 @@ The bag carries ROS epoch timestamps; the BIN carries boot-relative `TimeUS`
 (microseconds since boot). There is no GPS or other bridge between them. The offset
 is recovered by:
 
-1. Resampling the bag quaternion stream to a uniform 10 Hz grid before differencing
+1. Resampling the bag quaternion stream to a uniform 100 Hz grid before differencing
    (to avoid spike artifacts from near-duplicate ROS timestamps).
 2. Taking the **signed yaw rate** derived from the resampled quaternion, and negating
    it to account for the FLU→FRD sign flip.

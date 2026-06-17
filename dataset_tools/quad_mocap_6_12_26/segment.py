@@ -40,9 +40,8 @@ def _valid_windows(valid: np.ndarray, win: int) -> list[tuple[int, int]]:
 
 def build_splits(record: dict, window_s: float = 2.0, val_fraction: float = 0.3) -> dict:
     win = int(round(window_s * SAMPLE_RATE_HZ))
-    x, ctrl = record["x"], record["control_meas"]
-    mocap, pose, euler = record["mocap"], record["pose"], record["euler"]
-    valid, t = record["valid_mask"], record["time_s"]
+    x = record["x"]
+    valid = record["valid_mask"]
 
     segs = []
     for s, e in _valid_windows(valid, win):

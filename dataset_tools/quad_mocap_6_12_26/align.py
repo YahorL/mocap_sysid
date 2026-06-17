@@ -42,7 +42,6 @@ def estimate_time_offset(t_ref, sig_ref, t_bin, sig_bin, grid_hz=100.0):
     z-scores them, and cross-correlates. quality is the peak normalized
     correlation in [0,1]; values < ~0.3 mean alignment is unreliable.
     """
-    lo = max(t_ref[0], t_bin[0]); hi = min(t_ref[-1], t_bin[-1])
     # Search lag over the full possible range; build padded grids over each span.
     def grid(t, s):
         g = np.arange(t[0], t[-1], 1.0 / grid_hz)
