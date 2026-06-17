@@ -30,6 +30,8 @@ packages = [
   "dataset_tools",
   "dataset_tools.sportcub_mocap_4_17_26",
   "dataset_tools.sportcub_mocap_5_22_26",
+  "dataset_tools.quad_mocap_6_12_26",
   "models",
   "models.aircraft6dof",
+  "models.quadrotor6dof",
 ]
