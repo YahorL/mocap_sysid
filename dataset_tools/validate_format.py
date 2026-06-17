@@ -35,6 +35,8 @@ DIRECT_STATE_NAMES_BY_DOF = {
     6: ("x_n", "y_e", "z_d", "u", "v", "w", "q_w", "q_x", "q_y", "q_z", "p", "q", "r"),
 }
 CONTROL_NAMES = ("thrust", "aileron", "elevator", "rudder")
+QUAD_CONTROL_NAMES = ("motor1", "motor2", "motor3", "motor4")
+VALID_CONTROL_NAME_SETS = (CONTROL_NAMES, QUAD_CONTROL_NAMES)
 OPTIONAL_CHANNEL_GROUPS = {
     "accel_meas": ("accel_names", ("a_x_body", "a_y_body", "a_z_body")),
     "gyro_meas": ("gyro_names", ("p", "q", "r")),
@@ -131,8 +133,9 @@ def _validate_split(path: Path, expected_dataset_id: str | None = None, expected
         errors.append(f"{path}: pose_meas must be 3D with leading shape {time_s.shape}")
     if _string_list(data["pose_names"]) != list(pose_names):
         errors.append(f"{path}: pose_names must be {list(pose_names)} for system_dof={system_dof}")
-    if _string_list(data["control_names"]) != list(CONTROL_NAMES):
-        errors.append(f"{path}: control_names must be {list(CONTROL_NAMES)}")
+    if tuple(_string_list(data["control_names"])) not in VALID_CONTROL_NAME_SETS:
+        allowed = [list(names) for names in VALID_CONTROL_NAME_SETS]
+        errors.append(f"{path}: control_names must be one of {allowed}")
     if "direct_state_meas" in data.files:
         direct_state_meas = data["direct_state_meas"]
         if "direct_state_names" not in data.files:
