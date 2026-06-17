@@ -22,8 +22,10 @@ After conversion is validated, the raw logs in `QuadData/` are deleted (user req
 Located in `QuadData/`:
 
 - `00000001.BIN` — ArduPilot dataflash log, ~352 s, no GPS fix.
-  - **Motor outputs**: `RCOU` channels **C9–C12** (PWM µs, 1000–1789), ~5 Hz.
-  - **ESC telemetry**: 4 instances (8,9,10,11), **RPM up to ~18000**, ~200 Hz each.
+  - **ESC telemetry (the motor input)**: 4 instances (8,9,10,11), **RPM up to
+    ~18000**, ~200 Hz each. This is the control signal used everywhere downstream.
+  - `RCOU` motor PWM (C9–C12) exists but is logged at only ~5 Hz — **too coarse to
+    use, and dropped.** RPM is the actuator signal we keep.
   - **IMU**: gyro + accel, ~26 Hz. **ATT**: roll/pitch/yaw (EKF), ~5 Hz.
   - Armed-flight window: BIN `TimeUS` ≈ 156.1 s … 320.3 s (disarm at 320.4 s).
   - Frame geometry, motor mapping, spin directions readable from `PARM` messages
@@ -55,15 +57,15 @@ the plane:
 
 The only schema differences from the plane:
 
-- `control_names` = `[motor1, motor2, motor3, motor4]` (normalized PWM command, [0,1]),
-  replacing `[thrust, aileron, elevator, rudder]`.
-- New optional channel `rpm_meas` `[seg, t, 4]` with `rpm_names = [rpm1..4]` (ESC RPM),
-  used by the model as the actuator signal (`thrust ∝ rpm²`).
+- `control_names` = `[motor1, motor2, motor3, motor4]`, replacing
+  `[thrust, aileron, elevator, rudder]`. **Values are ESC RPM (rev/min)** — a
+  physical unit, which the contract prefers over normalized when available. The model
+  consumes these directly as `thrust ∝ rpm²`. (Motor PWM command is dropped: too
+  low-rate, ~5 Hz.)
 - `system_dof = 6`, `truth_available = False`, `sample_period_s = 1/240`.
 
 `control_meas` keeps the required `[seg, t, 4]` shape, so the existing validator and
-data-loading tooling accept the dataset unchanged. The new `rpm_meas` is an additive
-optional array (the contract already allows optional measured channels like IMU).
+data-loading tooling accept the dataset unchanged.
 
 ## Part A — Dataset package `dataset_tools/quad_mocap_6_12_26/`
 
@@ -87,6 +89,7 @@ Required fields (per `dataset_tools/registry.py`): `id`, `title`, `status`,
   "collection_date": "2026-06-12",
   "airframe": "quadrotor (X-frame, ArduPilot)",
   "inputs": ["motor1", "motor2", "motor3", "motor4"],
+  "input_units": "rpm",
   "outputs": ["position_enu", "quaternion_wxyz"],
   "local_data_dir": "data",
   "local_data_files": {
@@ -100,24 +103,24 @@ Required fields (per `dataset_tools/registry.py`): `id`, `title`, `status`,
 
 1. **`read_bag(mcap_path)`** — via `rosbag2_py` + `nav_msgs/Odometry`: arrays of
    ROS-epoch time, position (x,y,z), quaternion (w,x,y,z). Drop duplicate stamps.
-2. **`read_bin(bin_path)`** — via `pymavlink.DFReader`: `RCOU` C9–C12 (PWM),
-   `ESC` RPM per instance, `IMU` gyro/accel, `ATT` euler, `PARM` (frame geometry,
-   motor mapping). All on BIN `TimeUS`.
+2. **`read_bin(bin_path)`** — via `pymavlink.DFReader`: `ESC` RPM per instance (the
+   motor input), `IMU` gyro/accel (for clock alignment), `ATT` euler, `ARM`/`MODE`
+   (armed-flight window), `PARM` (frame geometry, motor mapping). All on BIN `TimeUS`.
+   RCOU PWM is intentionally not read.
 3. **`align_clocks(bag, bin)`** — derive body angular rates from the mocap quaternion
    stream; resample both the mocap rates and the BIN gyro onto a common temporary grid
    over their overlap; **cross-correlate** to estimate the lag that maps
    `TimeUS → ROS-epoch`. Report the estimated offset and the normalized correlation
    peak; fail loudly if the peak is weak (ambiguous alignment).
 4. **Resample** all channels onto one fixed **240 Hz** grid spanning the armed-flight
-   overlap: linear interp for pose/quaternion (slerp for quaternion), zero-order-hold
-   for PWM command, linear for RPM/IMU.
+   overlap: linear interp for position, slerp for quaternion, linear for RPM/IMU.
 5. **`valid_mask`** — mark mocap dropouts (gap > 0.06 s) invalid, with dilation
    (≈0.3 s) so no model trains across a bridged gap. No silent interpolation across gaps.
 6. **Frame conversions** — Qualisys → NED inertial, body FLU → FRD. Verify against
    physics: hover attitude ≈ level, gravity ≈ +Z down in NED, thrust ≈ body up.
 7. **Derive state** — smooth pose, differentiate position → body velocity `u,v,w`;
-   differentiate quaternion → body rates `p,q,r`. Normalize PWM [1000,2000]→[0,1].
-8. **Assemble** canonical arrays (state, pose, mocap, control, rpm, euler, valid_mask,
+   differentiate quaternion → body rates `p,q,r`.
+8. **Assemble** canonical arrays (state, pose, mocap, control=RPM, euler, valid_mask,
    time, names, scalars) and the per-run intermediate NPZ.
 
 ### `segment.py` — split into train/validation
@@ -195,6 +198,9 @@ the plane suite emits.
   ports). The model + grey-box is the multirotor analog of the plane's primary baseline.
 - No website / LaTeX artifact regeneration (can follow once results are trusted).
 - No durable dataset archiving (manifest stays `provisional`; raw stays out of git).
+- **No ESC/motor actuator dynamics.** RPM is taken as the model input, so the fast
+  ESC closed loop (PWM command → RPM) is out of scope; we identify the rigid-body
+  dynamics and thrust/torque map that turn RPM into motion.
 
 ## Open risks
 
