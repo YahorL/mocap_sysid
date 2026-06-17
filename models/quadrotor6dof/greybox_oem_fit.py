@@ -55,3 +55,84 @@ def equation_error_init(x: np.ndarray, rpm: np.ndarray, dt: float,
     cfg = Quad6DOFConfig(mass=m, inertia=cfg0.inertia, arm_length=cfg0.arm_length,
                          k_thrust=k_thrust, k_torque=k_torque, lin_drag=cfg0.lin_drag)
     return gb.config_to_theta(cfg)
+
+
+THETA_BOUNDS_LO = np.array([0.1, 1e-3, 1e-3, 1e-3, 0.05, 1e-9, 1e-11, 0.0])
+THETA_BOUNDS_HI = np.array([5.0, 0.2, 0.2, 0.4, 0.6, 5e-7, 5e-8, 2.0])
+
+
+def _chunk_rollout(rk4, theta, x, rpm, stride):
+    """Predict `stride`-step rollouts from each chunk start; return predicted states."""
+    n = len(x)
+    pred = np.array(x, dtype=float).copy()
+    starts = range(0, n - 1, stride)
+    for s in starts:
+        xk = x[s].copy()
+        for j in range(1, min(stride, n - s)):
+            xk = np.asarray(rk4(xk, rpm[s + j - 1], theta)).flatten()
+            pred[s + j] = xk
+    return pred
+
+
+def _pose_residual(pred, meas):
+    """Residual over position (3) + quaternion (4, sign-aligned), flattened."""
+    res = []
+    for k in range(len(pred)):
+        dp = pred[k, 0:3] - meas[k, 0:3]
+        qp, qm_ = pred[k, 6:10], meas[k, 6:10]
+        if np.dot(qp, qm_) < 0:
+            qp = -qp
+        res.append(np.concatenate([dp, qp - qm_]))
+    return np.concatenate(res)
+
+
+MASS_INDEX = gb.THETA_NAMES.index("mass")
+
+
+def fit_quad_greybox(x: np.ndarray, rpm: np.ndarray, dt: float,
+                     stride: int = 24, max_nfev: int = 100,
+                     mass: float | None = None) -> dict:
+    """Output-error grey-box fit: simulate stride-step rollouts from segment
+    starts and minimise pose (position + sign-aligned quaternion) error over the
+    parameter vector, seeded from the equation-error estimate.
+
+    Scale anchoring (important): with motor rpm^2 as the only input and pose as
+    the only output, the rigid-body trajectory is *exactly* invariant under a
+    joint rescaling of (mass, Ixx, Iyy, Izz, k_thrust, k_torque, lin_drag) by any
+    factor -- a structural unidentifiability (verified empirically: the residual
+    is bit-for-bit unchanged across scale factors 0.7..1.6). Only ratios
+    (k_thrust/mass, arm*k_thrust/inertia, k_torque/inertia) are observable from
+    flight data. We therefore hold ``mass`` fixed at its known (measured/weighed)
+    value -- standard practice in real quad sysid -- which anchors the absolute
+    scale and makes k_thrust, the inertias and the torque coefficient
+    identifiable by output error. ``mass`` defaults to the equation-error /
+    nominal prior when not supplied.
+    """
+    _dyn, rk4 = gb.build_casadi_dynamics(dt)
+    theta0 = equation_error_init(x, rpm, dt)
+    theta0 = np.clip(theta0, THETA_BOUNDS_LO, THETA_BOUNDS_HI)
+    mass_fixed = float(theta0[MASS_INDEX] if mass is None else mass)
+    theta0[MASS_INDEX] = mass_fixed
+
+    free_idx = [i for i in range(len(gb.THETA_NAMES)) if i != MASS_INDEX]
+    lo = THETA_BOUNDS_LO[free_idx]
+    hi = THETA_BOUNDS_HI[free_idx]
+
+    def expand(theta_free):
+        theta = theta0.copy()
+        theta[free_idx] = theta_free
+        theta[MASS_INDEX] = mass_fixed
+        return theta
+
+    def residual(theta_free):
+        pred = _chunk_rollout(rk4, expand(theta_free), x, rpm, stride)
+        return _pose_residual(pred, x)
+
+    sol = least_squares(residual, theta0[free_idx], bounds=(lo, hi),
+                        max_nfev=max_nfev, method="trf", x_scale="jac")
+    theta = expand(sol.x)
+    pred = _chunk_rollout(rk4, theta, x, rpm, stride)
+    nrmse = float(np.sqrt(np.mean(_pose_residual(pred, x) ** 2)) /
+                  (np.std(x[:, 0:3]) + 1e-9))
+    return {"theta": theta, "theta_names": gb.THETA_NAMES, "nrmse": nrmse,
+            "success": bool(sol.success), "cost": float(sol.cost)}
