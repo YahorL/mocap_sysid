@@ -858,12 +858,22 @@ def convert_logs(bin_path: Path, bag_dir: Path) -> dict[str, np.ndarray]:
     log = raw_io.read_bin(bin_path)
 
     # --- clock alignment: map BIN seconds -> bag-relative seconds ---
+    # IMPORTANT (Phase 2 finding): rate-MAGNITUDE alignment fails on this data
+    # (quality ~0.22, wrong peak) because near-duplicate ROS stamps spike the
+    # quaternion finite-difference. Use the proven signed-yaw-rate pipeline:
+    # resample quaternion to a uniform grid BEFORE differencing, take yaw rate
+    # (FLU->FRD => negate z), low-pass at 1 Hz. This is implemented in
+    # `dataset_tools/quad_mocap_6_12_26/diagnose_alignment.py` and gives
+    # offset=-167.44 s, quality=0.946 on the real logs.
+    #
+    # Refactor that working pipeline into a shared helper
+    #   align.compute_clock_offset(bag, log) -> (offset, quality)
+    # (move the signal-building + estimate_time_offset call out of
+    # diagnose_alignment.diagnose into align.py, and have diagnose() call it too,
+    # so the diagnostic and the converter use exactly the same alignment).
     bag_t0 = bag["t"][0]
     t_ref = bag["t"] - bag_t0
-    ref_mag = np.linalg.norm(align.body_rates_from_quat(bag["t"], bag["quat"]), axis=1)
-    t_bin_s = log["gyro"]["t"] / 1e6
-    bin_mag = np.linalg.norm(log["gyro"]["pqr"], axis=1)
-    offset, quality = align.estimate_time_offset(t_ref, ref_mag, t_bin_s, bin_mag)
+    offset, quality = align.compute_clock_offset(bag, log)
     if quality < 0.3:
         raise RuntimeError(f"weak clock alignment (quality={quality:.2f}); refusing to convert")
 
