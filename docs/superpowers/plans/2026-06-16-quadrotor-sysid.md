@@ -1965,17 +1965,33 @@ def main() -> int:
     ap.add_argument("--train", type=Path, default=Path("data/quad_mocap_6_12_26_train.npz"))
     ap.add_argument("--validation", type=Path, default=Path("data/quad_mocap_6_12_26_validation.npz"))
     ap.add_argument("--max-nfev", type=int, default=120)
+    # Phase 8 finding: from RPM^2 input + pose-only output, absolute mass and
+    # k_thrust are NOT separately identifiable (only ratios are). mass is held
+    # fixed as the scale anchor. Pass the drone's weighed mass for absolute
+    # coefficients; otherwise the default is a nominal prior and the reported
+    # k_thrust/inertia/k_torque scale linearly with it.
+    ap.add_argument("--mass", type=float, default=1.0,
+                    help="assumed airframe mass (kg) anchoring the scale")
     args = ap.parse_args()
     train = load_quad_split(args.train)
     val = load_quad_split(args.validation)
-    result = fit_quad_greybox(train["x"], train["rpm"], train["dt"], max_nfev=args.max_nfev)
+    result = fit_quad_greybox(train["x"], train["rpm"], train["dt"],
+                              mass=args.mass, max_nfev=args.max_nfev)
     cfg = gb.theta_to_config(result["theta"])
     metrics = evaluate(val, result["theta"])
-    print("Identified quad parameters:")
+    th = dict(zip(gb.THETA_NAMES, result["theta"]))
+    print(f"Assumed mass anchor: {args.mass} kg (pass --mass <weighed kg> for absolute scale)")
+    print("Identified quad parameters (k_thrust/k_torque/inertia are conditional on the mass anchor):")
     for name, value in zip(gb.THETA_NAMES, result["theta"]):
-        print(f"  {name:12s} = {value:.6g}")
+        tag = "  [assumed anchor]" if name == "mass" else ""
+        print(f"  {name:12s} = {value:.6g}{tag}")
+    print("Scale-invariant identifiable ratios (independent of the mass anchor):")
+    print(f"  k_thrust/mass        = {th['k_thrust']/th['mass']:.6g}")
+    print(f"  arm*k_thrust/Ixx     = {th['arm_length']*th['k_thrust']/th['Ixx']:.6g}")
+    print(f"  arm*k_thrust/Iyy     = {th['arm_length']*th['k_thrust']/th['Iyy']:.6g}")
+    print(f"  k_torque/Izz         = {th['k_torque']/th['Izz']:.6g}")
     print(f"train nrmse = {result['nrmse']:.4f}")
-    print(f"validation overall nrmse = {metrics['nrmse_overall']:.4f}")
+    print(f"validation overall nrmse (scale-invariant fit quality) = {metrics['nrmse_overall']:.4f}")
     print(f"validation per-state nrmse = {np.round(metrics['nrmse_per_state'], 3).tolist()}")
     return 0
 
@@ -2005,12 +2021,13 @@ git commit -m "feat(quad-model): comparison suite over the canonical quad datase
 Run: `$PYBIN -m models.quadrotor6dof.comparison_suite`
 Expected: prints identified parameters and validation NRMSE.
 
-- [ ] **Step 2: Sanity gate.** Confirm physically sensible output:
-  - `mass`, `Ixx/Iyy/Izz`, `arm_length` positive and in plausible ranges
-  - `k_thrust`, `k_torque` positive
-  - validation `nrmse_overall` finite and clearly better than a no-dynamics baseline (e.g. < 1.0)
+- [ ] **Step 2: Sanity gate.** The headline deliverable is the **scale-invariant validation NRMSE** (how well the identified dynamics predict held-out flight), since absolute mass/k_thrust are not separately identifiable (Phase 8). Confirm:
+  - `mass` printed as the assumed anchor (default 1.0 kg) — NOT identified.
+  - `k_thrust`, `k_torque`, `Ixx/Iyy/Izz`, `arm_length`, `lin_drag` all positive and finite (not pinned at a bound).
+  - The scale-invariant ratios (`k_thrust/mass`, `arm*k_thrust/Ixx`, `k_torque/Izz`) are positive and finite — these are the truly identified quantities.
+  - validation `nrmse_overall` finite and clearly better than a no-dynamics baseline (e.g. < 1.0).
 
-  If parameters are implausible (e.g. mass pinned at a bound), revisit motor mapping / spin signs (Task 7.3 geometry) and the clock offset sign (Phase 2) before accepting.
+  If a *ratio* is implausible or a parameter pins at a bound, revisit motor mapping / spin signs (Phase 7 geometry) and the clock offset sign (Phase 2) before accepting. (A wrong absolute mass does NOT indicate a bug — it is just the assumed anchor.)
 
 - [ ] **Step 3: Record results.** Create `models/quadrotor6dof/README.md` summarizing the model, the identified parameters from this run, and how to reproduce (`$PYBIN -m models.quadrotor6dof.comparison_suite`). Commit:
 
