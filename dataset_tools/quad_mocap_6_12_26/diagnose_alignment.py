@@ -27,7 +27,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import butter, filtfilt
 
 from . import raw_io, align
 
@@ -35,32 +34,17 @@ BAG = Path("QuadData/rosbag2_2026_06_12-16_41_31")
 BIN = Path("QuadData/00000001.BIN")
 
 
-def _lp(sig: np.ndarray, fs: float, fc: float = 1.0) -> np.ndarray:
-    b, a = butter(2, fc / (fs / 2.0))
-    return filtfilt(b, a, sig)
-
-
 def diagnose(bag_dir: Path = BAG, bin_path: Path = BIN) -> tuple[float, float]:
     bag = raw_io.read_bag(bag_dir)
     log = raw_io.read_bin(bin_path)
 
-    # Mocap quaternion -> uniform 100 Hz grid -> finite-difference body rates.
+    # The signed-yaw-rate alignment pipeline lives in align.compute_clock_offset so
+    # the diagnostic and the converter use IDENTICAL alignment (DRY).
+    offset, quality = align.compute_clock_offset(bag, log)
+
     t_ref = bag["t"] - bag["t"][0]
-    g_ref = np.arange(t_ref[0], t_ref[-1], 1.0 / 100.0)
-    q_uni = np.stack([np.interp(g_ref, t_ref, bag["quat"][:, c]) for c in range(4)], axis=1)
-    q_uni /= np.linalg.norm(q_uni, axis=1, keepdims=True)
-    pqr_ref = align.body_rates_from_quat(g_ref, q_uni)
-
-    # Yaw-rate alignment signal (FLU->FRD => negate z), low-passed at 1 Hz.
-    t_bin = log["gyro"]["t"] / 1e6
-    g_bin = np.arange(t_bin[0], t_bin[-1], 1.0 / 50.0)
-    ref_sig = _lp(-pqr_ref[:, 2], 100.0)
-    bin_sig = _lp(np.interp(g_bin, t_bin, log["gyro"]["pqr"][:, 2]), 50.0)
-
-    offset, quality = align.estimate_time_offset(g_ref, ref_sig, g_bin, bin_sig)
-
     aw0, aw1 = log["armed_window_us"][0] / 1e6, log["armed_window_us"][1] / 1e6
-    bag_lo, bag_hi = g_ref[0] - offset, g_ref[-1] - offset
+    bag_lo, bag_hi = t_ref[0] - offset, t_ref[-1] - offset
     print(f"offset(ros0->bin) = {offset:.3f}s  quality = {quality:.3f}")
     print(f"bag window mapped into BIN time: {bag_lo:.1f} .. {bag_hi:.1f} s")
     print(f"BIN armed window:                {aw0:.1f} .. {aw1:.1f} s")

@@ -2,6 +2,7 @@
 """Clock alignment between the mocap bag and the ArduPilot BIN."""
 from __future__ import annotations
 import numpy as np
+from scipy.signal import butter, filtfilt
 
 
 def _quat_conj(q):
@@ -58,3 +59,45 @@ def estimate_time_offset(t_ref, sig_ref, t_bin, sig_bin, grid_hz=100.0):
     offset = base + lags[k]
     quality = float(corr[k] / (np.linalg.norm(v_ref) * np.linalg.norm(v_bin) + 1e-12))
     return offset, quality
+
+
+def _lowpass(sig: np.ndarray, fs: float, fc: float = 1.0) -> np.ndarray:
+    """Zero-phase 2nd-order Butterworth low-pass at fc Hz."""
+    b, a = butter(2, fc / (fs / 2.0))
+    return filtfilt(b, a, sig)
+
+
+def compute_clock_offset(bag: dict, log: dict) -> tuple[float, float]:
+    """Estimate the bag(ROS-epoch) <-> BIN(boot TimeUS) clock offset.
+
+    Returns ``(offset, quality)`` where ``offset`` maps bag-relative seconds
+    (``bag["t"] - bag["t"][0]``) onto the BIN ``TimeUS`` timeline in seconds:
+    ``estimate_time_offset`` is called as ``(g_ref, ref_sig, g_bin, bin_sig)`` so
+    the returned ``offset`` satisfies ``t_bin + offset ≈ t_ref``. Equivalently, to
+    map BIN microseconds into bag-relative seconds use ``t_us/1e6 + offset`` once
+    ``offset`` is taken as the bag->bin mapping negated by the caller's convention
+    (see ``convert.bin_to_ref``). On the real logs this reproduces
+    offset ≈ -167.44 s, quality ≈ 0.95.
+
+    Proven signed-yaw-rate pipeline (do NOT use rate-magnitude — it fails on this
+    data, quality ~0.22 at the wrong peak):
+      - resample the mocap quaternion onto a uniform 100 Hz grid BEFORE
+        finite-differencing (near-duplicate ROS stamps otherwise spike the rates);
+      - take yaw rate; mocap rates are FLU, the ArduPilot gyro is FRD, so the z
+        axis flips sign (ref_yaw = -pqr_ref[:, 2]);
+      - low-pass both signals at 1 Hz, then cross-correlate.
+    """
+    # Mocap quaternion -> uniform 100 Hz grid -> finite-difference body rates.
+    t_ref = bag["t"] - bag["t"][0]
+    g_ref = np.arange(t_ref[0], t_ref[-1], 1.0 / 100.0)
+    q_uni = np.stack([np.interp(g_ref, t_ref, bag["quat"][:, c]) for c in range(4)], axis=1)
+    q_uni /= np.linalg.norm(q_uni, axis=1, keepdims=True)
+    pqr_ref = body_rates_from_quat(g_ref, q_uni)
+
+    # Yaw-rate alignment signal (FLU->FRD => negate z), low-passed at 1 Hz.
+    t_bin = log["gyro"]["t"] / 1e6
+    g_bin = np.arange(t_bin[0], t_bin[-1], 1.0 / 50.0)
+    ref_sig = _lowpass(-pqr_ref[:, 2], 100.0)
+    bin_sig = _lowpass(np.interp(g_bin, t_bin, log["gyro"]["pqr"][:, 2]), 50.0)
+
+    return estimate_time_offset(g_ref, ref_sig, g_bin, bin_sig)
