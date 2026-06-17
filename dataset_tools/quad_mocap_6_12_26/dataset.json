@@ -1,0 +1,29 @@
+{
+  "id": "quad_mocap_6_12_26",
+  "title": "Quadrotor motion-capture 6DOF dataset, 2026-06-12",
+  "status": "provisional",
+  "model_family": "quadrotor6dof",
+  "source_type": "real_mocap",
+  "observation_type": "mocap_position_attitude",
+  "sample_rate_hz": 240,
+  "collection_date": "2026-06-12",
+  "airframe": "quadrotor (ArduPilot X-frame)",
+  "inputs": ["motor1", "motor2", "motor3", "motor4"],
+  "input_units": "rpm",
+  "outputs": ["position_enu", "quaternion_wxyz"],
+  "temporary_source": {
+    "url": "https://example.invalid/quad_mocap_6_12_26-pending-upload",
+    "provider": "local_capture",
+    "accessed_utc": "2026-06-16",
+    "sha256": null,
+    "bytes": null,
+    "provided_by": "local QuadData logs; raw deleted after conversion, pending durable upload"
+  },
+  "canonical_archive": null,
+  "local_data_dir": "data",
+  "local_data_files": {
+    "train": "data/quad_mocap_6_12_26_train.npz",
+    "validation": "data/quad_mocap_6_12_26_validation.npz"
+  },
+  "notes": "Motor inputs are ESC RPM (motors 1-4 on RCOU C9-C12). Mocap pose from Qualisys (/drone1/odom); velocities derived by differentiation. Clock alignment by gyro/mocap-rate cross-correlation."
+}
