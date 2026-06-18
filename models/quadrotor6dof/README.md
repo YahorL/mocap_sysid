@@ -105,13 +105,19 @@ pose, but it does not affect the altitude/attitude hold.
 
 **Free-run quality (the website "Predict here").** A continuous open-loop RK4
 free-run, driven by the recorded motor RPM from an arbitrary in-flight anchor,
-now holds the measured altitude within **~1.5 m for the full ~8–12 s blocks**
-(it was diverging by tens of metres within ~3 s before this fix). The recorded
-motor commands embody the real quad's stabilizing control, so a well-matched
-model stays on track open-loop; `tests/test_free_run.py` asserts the divergence
-stays bounded. All identified parameters are positive, finite, and physically
-plausible for a ~1 kg quad (inertias ~0.010–0.034 kg·m², arm ~0.14 m), interior
-to their bounds.
+now tracks well at short horizon — median horizontal error **~0.7 m at 1 s** —
+and then drifts (~3.7 m median, ~6.5 m worst at 3 s). This is a fundamental
+property, not a fit defect: **a quadrotor is open-loop unstable in attitude.**
+Torque integrates to body rate integrates to attitude with no restoring moment,
+so without the real flight controller's high-rate feedback any small torque/trim
+error compounds and the predicted rates eventually run away (the aerodynamically
+stable fixed-wing, by contrast, can be free-run for many seconds). Before this
+fix the prediction diverged catastrophically within ~1 s (rates starting from
+~9 rad/s of pure quaternion noise, plus a ~6 rad/s² untrimmed hover torque); now
+it is accurate over the horizon where an open-loop quad model *can* be accurate.
+`tests/test_free_run.py` asserts the altitude divergence stays bounded over 3 s.
+All identified parameters are positive, finite, and physically plausible for a
+~1 kg quad (inertias ~0.010–0.034 kg·m², arm ~0.14 m), interior to their bounds.
 
 ## Reproduce
 

@@ -743,7 +743,8 @@ function renderModelInspector() {
     grid.innerHTML = `<div class="model-detail"><h3>Quad grey-box (Quad-GreyBox-OEM)</h3>
       <p class="model-note">mass is an assumed scale anchor; k_thrust/inertia/k_torque are conditional on it. The ratios below are identified from data.</p>
       <table class="model-table"><tbody>${rows}</tbody></table>
-      ${ratios ? `<p class="model-note">Scale-invariant ratios</p><table class="model-table"><tbody>${ratios}</tbody></table>` : ""}</div>`;
+      ${ratios ? `<p class="model-note">Scale-invariant ratios</p><table class="model-table"><tbody>${ratios}</tbody></table>` : ""}
+      <p class="model-note"><b>Reading the free-run prediction:</b> a quadrotor is <i>open-loop unstable</i> in attitude &mdash; with no flight-controller feedback, any small torque error integrates into a growing attitude (and hence position) error. The prediction therefore tracks well for ~1&nbsp;s (median horizontal error ~0.7&nbsp;m) and then drifts off as the unmodeled high-rate stabilization is absent. This is expected physics, not a fit error: the model is accurate short-horizon (pose NRMSE ~0.01) but cannot be free-run for many seconds the way the aerodynamically-stable fixed-wing can.</p></div>`;
     return;
   }
   const m = ex.data.models;
