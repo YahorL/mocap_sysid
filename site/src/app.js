@@ -1343,7 +1343,7 @@ function updateControlHud(controls, mode = null, meta = null) {
         fill.classList.toggle("negative", v < 0);
       }
     }
-    if (value) value.textContent = signed[i] ? (controls[i] ?? 0).toFixed(2) : Math.round(raw).toString();
+    if (value) value.textContent = signed[i] || max <= 1 ? (controls[i] ?? 0).toFixed(2) : Math.round(raw).toString();
   }
 }
 
