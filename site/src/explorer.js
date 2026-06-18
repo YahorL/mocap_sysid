@@ -630,7 +630,11 @@ function predictionMethods() {
   // for; with no usable selection, fall back to LinearSS so Predict here
   // always shows something.
   const usable = Array.from(ex.selectedMethods).filter((m) => ex.data.methods.includes(m));
-  return usable.length ? usable : ["6DOF-LinearSS"];
+  if (usable.length) return usable;
+  // Fall back to a method this dataset actually has: LinearSS for the aircraft
+  // tiers, the quad grey-box for the quadrotor.
+  if (ex.data.methods.includes("6DOF-LinearSS")) return ["6DOF-LinearSS"];
+  return ex.data.methods.length ? [ex.data.methods[0]] : [];
 }
 
 function recomputePredictions() {
@@ -856,7 +860,14 @@ function renderSplitsView() {
   if (!chart || !ex.data) return;
   chart.innerHTML = "";
   const maxDuration = Math.max(...ex.data.flights.map((f) => f.time[f.time.length - 1] || 1));
-  const colorAt = (f, k) => (f.tracked && !f.tracked[k] ? "#4a5159" : LABEL_COLORS[ex.data.labels[f.labels[k]]] || "#666");
+  // Per-sample bar color: mocap dropout is gray; flights with aircraft phase
+  // labels colour by phase; datasets without per-sample labels (e.g. the
+  // quadrotor, a single flight mode) get one neutral flight colour.
+  const colorAt = (f, k) => {
+    if (f.tracked && !f.tracked[k]) return "#4a5159";
+    if (ex.data.labels && f.labels) return LABEL_COLORS[ex.data.labels[f.labels[k]]] || "#666";
+    return "#3a4a5c";
+  };
   for (const f of ex.data.flights) {
     const row = document.createElement("div");
     row.className = "splits-row";
@@ -871,8 +882,9 @@ function renderSplitsView() {
     // Segmentation gradient, like the playback time bar.
     const stops = [];
     let runStart = 0;
-    for (let k = 1; k <= f.labels.length; k += 1) {
-      if (k === f.labels.length || colorAt(f, k) !== colorAt(f, runStart)) {
+    const labelCount = f.labels ? f.labels.length : (f.tracked ? f.tracked.length : f.time.length);
+    for (let k = 1; k <= labelCount; k += 1) {
+      if (k === labelCount || colorAt(f, k) !== colorAt(f, runStart)) {
         const a = ((f.time[runStart] / duration) * 100).toFixed(2);
         const b = ((f.time[Math.min(k, f.time.length - 1)] / duration) * 100).toFixed(2);
         stops.push(`${colorAt(f, runStart)} ${a}% ${b}%`);
@@ -912,14 +924,23 @@ function renderSplitsView() {
   }
   const legend = document.createElement("div");
   legend.className = "splits-legend";
+  const phaseLegend = ex.data.labels
+    ? Object.entries(LABEL_COLORS).map(([label, color]) => `<span><i style="background:${color}"></i>${label.replace("_", " ")}</span>`)
+    : ['<span><i style="background:#3a4a5c"></i>flight</span>'];
   legend.innerHTML = [
-    ...Object.entries(LABEL_COLORS).map(([label, color]) => `<span><i style="background:${color}"></i>${label.replace("_", " ")}</span>`),
+    ...phaseLegend,
     '<span><i style="background:#4a5159"></i>mocap dropout</span>',
-    '<span><i class="splits-train-key"></i>train window (above: airframe methods, below: SAFE / ground models)</span>',
+    `<span><i class="splits-train-key"></i>train window${ex.data.labels ? " (above: airframe methods, below: SAFE / ground models)" : ""}</span>`,
     '<span><i class="splits-validation-key"></i>validation window</span>',
   ].join("");
   chart.append(legend);
-  if (notes) {
+  if (notes && !ex.data.labels) {
+    notes.innerHTML = `
+      <p>The flight is cut into ~2&nbsp;s windows over the tracked (non-dropout) mocap. Windows are assigned
+      round-robin (every third becomes validation), so both splits span the flight; the grey-box quad model is
+      fitted on the train windows only and scored on held-out validation windows by open-loop free-run position
+      error. Mocap dropouts (gray) are excluded from training and scoring.</p>`;
+  } else if (notes) {
     notes.innerHTML = `
       <p>Manual maneuver windows (orange) are detected from the transmitter mode channel. Each window is split
       into a quasi-steady <em>lead-in</em> — pooled per flight to estimate the stick trim bias — and the
@@ -958,7 +979,8 @@ function renderAll() {
     const dead = flight().autonomous
       ? " Warning: this autonomous flight was flown by an offboard autopilot whose lateral commands are not in the recorded sticks, so free runs cannot anticipate its turns."
       : "";
-    status.textContent = `Free run from t = ${ex.anchorTimeS.toFixed(2)} s with ${used}${fallback}${note}; SAFE controller closes the loop through stabilized segments.${dead}`;
+    const safeNote = ex.data.models?.safe_invariant_weights ? "; SAFE controller closes the loop through stabilized segments." : "";
+    status.textContent = `Free run from t = ${ex.anchorTimeS.toFixed(2)} s with ${used}${fallback}${note}${safeNote}${dead}`;
   }
 }
 
@@ -975,8 +997,8 @@ function publishOverlay(timeS) {
     origin: f.pos[0],
     dtFull: f.dt_full,
     anchored: timeS != null && ex.anchorTimeS != null,
-    labels: f.labels,
-    tracked: f.tracked || f.labels.map(() => 1),
+    labels: f.labels || null,
+    tracked: f.tracked || (f.labels ? f.labels.map(() => 1) : f.pos.map(() => 1)),
     predictions: Object.entries(ex.predictions).map(([method, pred]) => ({
       color: METHOD_COLORS_HEX[method] ?? 0x444444,
       points: pred.posEnu,
@@ -1042,14 +1064,19 @@ function firstFlyableTime(f, timeS) {
   const dtFull = f.dt_full;
   let k = Math.max(0, Math.round(timeS / dtFull));
   const tracked = f.tracked_full || null;
+  const labels = f.labels_full || null;
   const groundOk = Boolean(ex.data?.models?.ground);
-  const okAt = (index) => (groundOk || f.labels_full[index] !== 0) && (!tracked || tracked[index]);
+  // Without phase labels (quad: one flight mode) every tracked sample is
+  // flyable; with labels, require airborne (label != 0) unless a ground model
+  // is available. The sample count comes from labels or the tracked mask.
+  const count = labels ? labels.length : (tracked ? tracked.length : 0);
+  const okAt = (index) => (!labels || groundOk || labels[index] !== 0) && (!tracked || tracked[index]);
   // Require a short run of clean samples so the anchor never sits on a
   // tracking-reacquisition edge where smoothed attitude is contaminated.
   const margin = Math.round(0.3 / dtFull);
-  while (k < f.labels_full.length) {
+  while (k < count) {
     let run = 0;
-    while (k + run < f.labels_full.length && okAt(k + run) && run < margin) run += 1;
+    while (k + run < count && okAt(k + run) && run < margin) run += 1;
     if (run >= margin) return (k + margin) * dtFull;
     k += run + 1;
   }

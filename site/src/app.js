@@ -782,9 +782,14 @@ function notifyExplorerContext() {
   // Tell the flight-explorer module whether its dataset is the one displayed,
   // so it never publishes an overlay (and hijacks the view) from another
   // dataset's screen.
+  // Pass the displayed scenario unconditionally. The flight-explorer module
+  // self-gates on whether it has data for that scenario (its DATA_URLS map), so
+  // non-explorer scenarios (e.g. the synthetic aircraft tiers) stay silent while
+  // real datasets that DO have an explorer (Sport Cub, and the quadrotor) light
+  // up. Gating here on `aircraft6dof` wrongly starved the quad explorer.
   window.dispatchEvent(new CustomEvent("playback-context-changed", {
     detail: {
-      scenario: state.modelFamily === "aircraft6dof" ? state.scenario : null,
+      scenario: state.scenario,
     },
   }));
 }
@@ -1611,18 +1616,22 @@ function setPlaybackTrack(track, force = false) {
     const shift = overlay.origin || [0, 0, 0];
     const shifted = (p) => enuToThree([p[0] - shift[0], p[1] - shift[1], p[2] - shift[2]]);
     const labelColors = [0x8d6e63, 0x26a69a, 0x5c7cfa, 0xf08c00];
-    const trackedFlags = overlay.tracked || overlay.labels.map(() => 1);
+    // Datasets without per-sample phase labels (e.g. the quadrotor: one flight
+    // mode) color the track by tracked/dropout only, not by phase.
+    const ovLabels = overlay.labels || null;
+    const segCount = ovLabels ? ovLabels.length : overlay.track.length;
+    const trackedFlags = overlay.tracked || (ovLabels ? ovLabels.map(() => 1) : overlay.track.map(() => 1));
     let runStart = 0;
-    for (let k = 1; k <= overlay.labels.length; k++) {
+    for (let k = 1; k <= segCount; k++) {
       const boundary =
-        k === overlay.labels.length || overlay.labels[k] !== overlay.labels[runStart] || trackedFlags[k] !== trackedFlags[runStart];
+        k === segCount || (ovLabels && ovLabels[k] !== ovLabels[runStart]) || trackedFlags[k] !== trackedFlags[runStart];
       if (!boundary) continue;
       if (trackedFlags[runStart]) {
         const runPoints = overlay.track.slice(runStart, Math.min(k + 1, overlay.track.length)).map(shifted);
         if (runPoints.length > 1) {
           const runLine = new THREE.Line(
             new THREE.BufferGeometry().setFromPoints(runPoints),
-            new THREE.LineBasicMaterial({ color: labelColors[overlay.labels[runStart]] ?? 0x999999, linewidth: 2 }),
+            new THREE.LineBasicMaterial({ color: ovLabels ? (labelColors[ovLabels[runStart]] ?? 0x999999) : 0x3a4a5c, linewidth: 2 }),
           );
           runLine.userData.times = { t0: runStart * 0.1, dt: 0.1, count: runPoints.length };
           playback.methodLines.push(runLine);
