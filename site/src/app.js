@@ -1311,45 +1311,40 @@ function updateAircraftControls(aircraft, controls, deltaS) {
   if (parts.propDisk) parts.propDisk.material.opacity = 0.08 + 0.22 * thrust;
 }
 
-function updateControlHud(controls, mode = null) {
+function updateControlHud(controls, mode = null, meta = null) {
   const modeLabel = document.querySelector("#control-mode-value");
   if (modeLabel) {
-    if (mode === 1) {
-      modeLabel.textContent = "SAFE";
-      modeLabel.style.color = "#5c7cfa";
-    } else if (mode === 0) {
-      modeLabel.textContent = "Manual";
-      modeLabel.style.color = "#f08c00";
-    } else {
-      modeLabel.textContent = "--";
-      modeLabel.style.color = "";
-    }
+    if (mode === 1) { modeLabel.textContent = "SAFE"; modeLabel.style.color = "#5c7cfa"; }
+    else if (mode === 0) { modeLabel.textContent = "Manual"; modeLabel.style.color = "#f08c00"; }
+    else { modeLabel.textContent = "--"; modeLabel.style.color = ""; }
   }
-  const ids = ["thrust", "aileron", "elevator", "rudder"];
-  const values = [
-    clamp(controls[0] ?? 0, 0, 1),
-    clamp(controls[1] ?? 0, -1, 1),
-    clamp(controls[2] ?? 0, -1, 1),
-    clamp(controls[3] ?? 0, -1, 1),
-  ];
-  ids.forEach((id, index) => {
-    const fill = document.querySelector(`#control-${id}`);
-    const label = document.querySelector(`#control-${id}-value`);
+  const labels = (meta && meta.labels) || ["Thrust", "Aileron", "Elevator", "Rudder"];
+  const signed = (meta && meta.signed) || [false, true, true, true];
+  const max = (meta && meta.max) || 1;
+  for (let i = 0; i < 4; i++) {
+    const labelSpan = document.querySelector(`#control-${i}-label`);
+    const fill = document.querySelector(`#control-${i}`);
+    const bar = document.querySelector(`#control-${i}-bar`);
+    const value = document.querySelector(`#control-${i}-value`);
+    if (labelSpan) labelSpan.textContent = labels[i];
+    const raw = controls[i] ?? 0;
+    if (bar) bar.classList.toggle("signed", signed[i]);
     if (fill) {
-      const value = values[index];
-      if (id === "thrust") {
+      if (!signed[i]) {
+        const norm = clamp(raw / max, 0, 1);
         fill.style.left = "0";
-        fill.style.width = `${100 * value}%`;
+        fill.style.width = `${100 * norm}%`;
         fill.classList.remove("negative");
       } else {
-        const magnitude = 50 * Math.abs(value);
-        fill.style.left = value < 0 ? `${50 - magnitude}%` : "50%";
+        const v = clamp(raw, -1, 1);
+        const magnitude = 50 * Math.abs(v);
+        fill.style.left = v < 0 ? `${50 - magnitude}%` : "50%";
         fill.style.width = `${magnitude}%`;
-        fill.classList.toggle("negative", value < 0);
+        fill.classList.toggle("negative", v < 0);
       }
     }
-    if (label) label.textContent = values[index].toFixed(2);
-  });
+    if (value) value.textContent = signed[i] ? (controls[i] ?? 0).toFixed(2) : Math.round(raw).toString();
+  }
 }
 
 function disposeMaterial(material) {
@@ -1962,7 +1957,11 @@ function tickPlayback(nowMs) {
         playback.aircraft.quaternion.copy(sample.quaternion);
       }
       updateAircraftControls(playback.aircraft, sample.controls, deltaS);
-      updateControlHud(sample.controls, sample.mode);
+      updateControlHud(sample.controls, sample.mode, {
+        labels: playback.track.control_labels,
+        signed: playback.track.control_signed,
+        max: playback.track.control_max,
+      });
       for (const overlay of playback.methodAircraft) {
         const methodSample = sampleTrack(overlay.segment, state.playbackTimeS - (overlay.segment.flightOffsetS || 0));
         // Ghosts hide during dropouts too: a prediction with no measurement
