@@ -48,6 +48,16 @@ BAG_DEFAULT = Path("QuadData/rosbag2_2026_06_12-16_41_31")
 WINDOW_S = 2.0
 VAL_FRACTION = 0.3
 DISPLAY_DT_S = 0.04
+# The mocap loses tracking often; rather than one continuous flight that is only
+# ~56% tracked, the explorer shows clean time blocks. A block ends when tracking
+# is lost continuously for more than GAP_SPLIT_S; blocks shorter than MIN_BLOCK_S
+# are dropped. Small sub-GAP_SPLIT_S gaps may remain inside a block (marked gray;
+# the free-run resets across them).
+GAP_SPLIT_S = 1.0
+MIN_BLOCK_S = 1.5
+# Drop a block if less than this fraction of it is actually tracked (repeated
+# sub-GAP_SPLIT_S dropouts can otherwise form a block that is mostly missing).
+MIN_TRACKED_FRAC = 0.5
 CONTROL_MAX_RPM = 18000
 GRAVITY = 9.81
 CONTROL_LABELS = ["Motor 1", "Motor 2", "Motor 3", "Motor 4"]
@@ -81,12 +91,102 @@ def build_window_split(valid: np.ndarray, x: np.ndarray) -> list[tuple[int, int,
     ]
 
 
+def tracking_blocks(
+    tracked: np.ndarray,
+    dt_full: float,
+    gap_split_s: float = GAP_SPLIT_S,
+    min_block_s: float = MIN_BLOCK_S,
+    min_tracked_frac: float = MIN_TRACKED_FRAC,
+) -> list[tuple[int, int]]:
+    """Split the flight into contiguous-tracking blocks.
+
+    Open a block at the first tracked sample; close it once tracking has been
+    lost continuously for more than ``gap_split_s``. Drop blocks shorter than
+    ``min_block_s``. Returns ``(b_start, b_end)`` full-rate index ranges, where
+    ``b_end`` is exclusive (last tracked sample + 1), so a block neither starts
+    nor ends on a dropout.
+    """
+    n = len(tracked)
+    gap_n = int(round(gap_split_s / dt_full))
+    min_n = int(round(min_block_s / dt_full))
+    blocks: list[tuple[int, int]] = []
+    start: int | None = None
+    last_tracked = 0
+    gap = 0
+    for i in range(n):
+        if tracked[i]:
+            if start is None:
+                start = i
+            last_tracked = i
+            gap = 0
+        elif start is not None:
+            gap += 1
+            if gap > gap_n:
+                blocks.append((start, last_tracked + 1))
+                start = None
+                gap = 0
+    if start is not None:
+        blocks.append((start, last_tracked + 1))
+    return [
+        (s, e)
+        for s, e in blocks
+        if (e - s) >= min_n and float(np.mean(tracked[s:e])) >= min_tracked_frac
+    ]
+
+
+def build_block_flight(
+    index: int,
+    b0: int,
+    b1: int,
+    *,
+    x: np.ndarray,
+    rpm: np.ndarray,
+    tracked: np.ndarray,
+    time_full: np.ndarray,
+    euler: np.ndarray,
+    dt_full: float,
+    stride: int,
+    window_rows: list[tuple[int, int, str, dict]],
+) -> dict:
+    """One re-based tracking block as an explorer flight."""
+    ds = slice(b0, b1, stride)
+    t0 = float(time_full[b0])
+    segments = [
+        {
+            "kind": "window",
+            "start_s": round((s - b0) * dt_full, 2),
+            "stop_s": round((e - b0) * dt_full, 2),
+            "split": split,
+            "scores": scores,
+        }
+        for s, e, split, scores in window_rows
+        if b0 <= s and e <= b1
+    ]
+    return {
+        "name": f"block_{index + 1:02d} [{t0:.0f}-{float(time_full[b1 - 1]):.0f}s]",
+        "dt": dt_full * stride,
+        "dt_full": dt_full,
+        "time": np.round(time_full[ds] - t0, 4).tolist(),
+        "state": np.round(x[ds], 6).tolist(),
+        "pos": np.round(ned_to_enu_pos(x[ds, 0:3]), 5).tolist(),
+        "quat": np.round(quat_body_to_enu(x[ds, 6:10]), 7).tolist(),
+        "euler": np.round(euler[ds], 5).tolist(),
+        "stick_full": np.round(rpm[b0:b1], 1).tolist(),
+        "tracked_full": tracked[b0:b1].astype(int).tolist(),
+        "tracked": tracked[b0:b1:stride].astype(int).tolist(),
+        "segments": segments,
+    }
+
+
 def export(
     bin_path: Path,
     bag_dir: Path,
     output: Path,
     mass: float = 1.0,
     max_nfev: int = 120,
+    gap_split_s: float = GAP_SPLIT_S,
+    min_block_s: float = MIN_BLOCK_S,
+    min_tracked_frac: float = MIN_TRACKED_FRAC,
 ) -> dict:
     """Build ``flight_explorer_quad.json`` from the raw quad logs."""
     record = convert_logs(bin_path, bag_dir)
@@ -116,18 +216,11 @@ def export(
 
     # Per-window open-loop NRMSE of the fitted model (same evaluate() used by the
     # benchmark), computed on a one-window split.
-    segment_rows = []
+    window_rows: list[tuple[int, int, str, dict]] = []
     for s, e, split in windows:
         metrics = evaluate({"x_segs": [x[s:e]], "u_segs": [rpm[s:e]], "dt": dt_full}, theta)
-        segment_rows.append(
-            {
-                "kind": "window",
-                "start_s": round(s * dt_full, 2),
-                "stop_s": round(e * dt_full, 2),
-                "split": split,
-                "scores": {METHOD_NAME: round(float(metrics["nrmse_overall"]), 4)},
-            }
-        )
+        scores = {METHOD_NAME: round(float(metrics["nrmse_overall"]), 4)}
+        window_rows.append((s, e, split, scores))
 
     n_val = sum(1 for _, _, split in windows if split == "validation")
     print(
@@ -139,25 +232,23 @@ def export(
 
     # Display arrays at ~0.04 s; sticks/tracked stay at full rate for the rollout.
     stride = max(1, int(round(DISPLAY_DT_S / dt_full)))
-    ds = slice(None, None, stride)
     time_full = np.asarray(record["time_s"], dtype=float)
     euler = np.asarray(record["euler"], dtype=float)
-    tracked = valid.astype(int)
 
-    flight = {
-        "name": record["name"],
-        "dt": dt_full * stride,
-        "dt_full": dt_full,
-        "time": np.round(time_full[ds], 4).tolist(),
-        "state": np.round(x[ds], 6).tolist(),
-        "pos": np.round(ned_to_enu_pos(x[ds, 0:3]), 5).tolist(),
-        "quat": np.round(quat_body_to_enu(x[ds, 6:10]), 7).tolist(),
-        "euler": np.round(euler[ds], 5).tolist(),
-        "stick_full": np.round(rpm, 1).tolist(),
-        "tracked_full": tracked.tolist(),
-        "tracked": tracked[ds].tolist(),
-        "segments": segment_rows,
-    }
+    # Split the gappy flight into clean tracking blocks; each becomes a flight.
+    blocks = tracking_blocks(valid, dt_full, gap_split_s, min_block_s, min_tracked_frac)
+    if not blocks:
+        raise RuntimeError("no tracking blocks; check the mocap validity")
+    flights = [
+        build_block_flight(
+            i, b0, b1,
+            x=x, rpm=rpm, tracked=valid, time_full=time_full, euler=euler,
+            dt_full=dt_full, stride=stride, window_rows=window_rows,
+        )
+        for i, (b0, b1) in enumerate(blocks)
+    ]
+    durs = [round((b1 - b0) * dt_full, 1) for b0, b1 in blocks]
+    print(f"tracking blocks: {len(flights)} (durations s: {durs})", flush=True)
 
     payload = {
         "dataset": DATASET_ID,
@@ -174,7 +265,7 @@ def export(
                 "config": {"gravity": GRAVITY},
             },
         },
-        "flights": [flight],
+        "flights": flights,
     }
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -197,6 +288,12 @@ def main() -> int:
         help="assumed airframe mass (kg) anchoring the scale",
     )
     parser.add_argument("--max-nfev", type=int, default=120)
+    parser.add_argument("--gap-split-s", type=float, default=GAP_SPLIT_S,
+                        help="end a tracking block after this many seconds of lost tracking")
+    parser.add_argument("--min-block-s", type=float, default=MIN_BLOCK_S,
+                        help="drop tracking blocks shorter than this")
+    parser.add_argument("--min-tracked-frac", type=float, default=MIN_TRACKED_FRAC,
+                        help="drop tracking blocks less tracked than this fraction")
     args = parser.parse_args()
     export(
         bin_path=args.bin,
@@ -204,6 +301,9 @@ def main() -> int:
         output=args.output,
         mass=args.mass,
         max_nfev=args.max_nfev,
+        gap_split_s=args.gap_split_s,
+        min_block_s=args.min_block_s,
+        min_tracked_frac=args.min_tracked_frac,
     )
     return 0
 

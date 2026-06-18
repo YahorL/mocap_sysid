@@ -18,14 +18,28 @@ def test_export_quad_flight_explorer(tmp_path):
     assert d["methods"] == ["Quad-GreyBox-OEM"]
     gb = d["models"]["greybox"]
     assert gb["parameter_names"][0] == "mass" and len(gb["parameters"]) == 8
-    assert len(d["flights"]) == 1
-    f = d["flights"][0]
-    n = len(f["time"])
-    assert len(f["state"]) == n and len(f["state"][0]) == 13
-    assert len(f["pos"]) == n and len(f["quat"]) == n
-    nf = len(f["stick_full"])
-    assert len(f["stick_full"][0]) == 4 and len(f["tracked_full"]) == nf
-    assert f["segments"], "expected train/validation window segments"
-    seg = f["segments"][0]
-    assert seg["kind"] == "window" and seg["split"] in ("train", "validation")
-    assert "Quad-GreyBox-OEM" in seg["scores"]
+    # The flight is split into multiple clean tracking blocks (not one gappy flight).
+    assert len(d["flights"]) > 1, "flight should be split into multiple tracking blocks"
+    total_segs = 0
+    all_tracked = []
+    for f in d["flights"]:
+        n = len(f["time"])
+        assert n > 0
+        assert abs(f["time"][0]) < 1e-9, "each block is re-based to t=0"
+        assert f["time"][-1] >= 1.5 - 1e-6, "blocks are at least min-block length"
+        assert float(np.mean(f["tracked_full"])) >= 0.5, "each block is mostly tracked"
+        assert len(f["state"]) == n and len(f["state"][0]) == 13
+        assert len(f["pos"]) == n and len(f["quat"]) == n
+        nf = len(f["stick_full"])
+        assert len(f["stick_full"][0]) == 4 and len(f["tracked_full"]) == nf
+        dur = f["time"][-1]
+        for seg in f["segments"]:
+            assert seg["kind"] == "window" and seg["split"] in ("train", "validation")
+            assert 0.0 <= seg["start_s"] <= seg["stop_s"] <= dur + 1e-6, "segment re-based within block"
+            assert "Quad-GreyBox-OEM" in seg["scores"]
+        total_segs += len(f["segments"])
+        all_tracked.extend(f["tracked_full"])
+    # Every window lands in exactly one block (the committed dataset has 27).
+    assert total_segs == 27, f"all windows distributed across blocks, got {total_segs}"
+    # Blocks exclude the long dead stretches, so they are cleaner than the 56% whole flight.
+    assert float(np.mean(all_tracked)) >= 0.65, "blocks are mostly tracked"
