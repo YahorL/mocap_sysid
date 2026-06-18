@@ -999,23 +999,28 @@ function buildPlaybackTrack() {
   // Full flights as first-class playback tracks: the 3D animation flies the
   // whole record (positions re-zeroed per flight; the overlay carries the
   // matching origin), instead of only the benchmark chunk windows.
+  const isQuad = ex.data.dynamics_type === "quadrotor6dof";
   const five22 = ex.data.dataset === "sportcub_mocap_5_22_26";
+  const downStride = (f) => Math.max(1, Math.round(0.1 / f.dt_full));
   return {
     id: `explorer_${ex.data.dataset}`,
-    model_family: "aircraft6dof",
-    source: five22 ? "mocap full record" : "mocap maneuver windows",
-    title: five22 ? "Sport Cub full flights (2026-05-22)" : "Sport Cub maneuver windows (2026-04-17)",
+    model_family: isQuad ? "quadrotor6dof" : "aircraft6dof",
+    source: isQuad ? "mocap full record" : (five22 ? "mocap full record" : "mocap maneuver windows"),
+    title: isQuad ? "Quadrotor flight (2026-06-12)" : (five22 ? "Sport Cub full flights (2026-05-22)" : "Sport Cub maneuver windows (2026-04-17)"),
+    control_labels: ex.data.control_labels || null,
+    control_signed: ex.data.control_signed || null,
+    control_max: isQuad ? (ex.data.control_max_rpm || 18000) : 1,
     segments: ex.data.flights.map((f) => ({
       name: f.name,
       time_s: f.time,
       position_enu_m: f.pos.map((p) => [p[0] - f.pos[0][0], p[1] - f.pos[0][1], p[2] - f.pos[0][2]]),
       quaternion_wxyz: f.quat,
-      labels: f.labels,
+      labels: f.labels || null,
       tracked: f.tracked,
-      mode: f.mode,
+      mode: f.mode || null,
       control_meas: f.stick_full
-        .filter((_, index) => index % Math.max(1, Math.round(0.1 / f.dt_full)) === 0)
-        .map((u) => [u[0], u[2], u[1], u[3]]),
+        .filter((_, index) => index % downStride(f) === 0)
+        .map((u) => (isQuad ? [u[0], u[1], u[2], u[3]] : [u[0], u[2], u[1], u[3]])),
     })),
   };
 }
