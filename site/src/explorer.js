@@ -733,6 +733,16 @@ function affineDetail(weights, dt, residual) {
 function renderModelInspector() {
   const grid = document.querySelector("#models-grid");
   if (!grid || !ex.data) return;
+  if (ex.data.dynamics_type === "quadrotor6dof") {
+    const gb = ex.data.models.greybox;
+    const rows = gb.parameter_names.map((n, i) => `<tr><td>${n}${n === "mass" ? " (anchor)" : ""}</td><td>${Number(gb.parameters[i]).toPrecision(4)}</td></tr>`).join("");
+    const ratios = gb.ratios ? Object.entries(gb.ratios).map(([k, v]) => `<tr><td>${k}</td><td>${Number(v).toPrecision(4)}</td></tr>`).join("") : "";
+    grid.innerHTML = `<div class="model-detail"><h3>Quad grey-box (Quad-GreyBox-OEM)</h3>
+      <p class="model-note">mass is an assumed scale anchor; k_thrust/inertia/k_torque are conditional on it. The ratios below are identified from data.</p>
+      <table class="model-table"><tbody>${rows}</tbody></table>
+      ${ratios ? `<p class="model-note">Scale-invariant ratios</p><table class="model-table"><tbody>${ratios}</tbody></table>` : ""}</div>`;
+    return;
+  }
   const m = ex.data.models;
   const dt = ex.data.flights[0]?.dt_full || 1 / 240;
   const catalog = [];
