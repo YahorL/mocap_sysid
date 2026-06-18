@@ -1033,7 +1033,11 @@ function buildPlaybackTrack() {
   // matching origin), instead of only the benchmark chunk windows.
   const isQuad = ex.data.dynamics_type === "quadrotor6dof";
   const five22 = ex.data.dataset === "sportcub_mocap_5_22_26";
-  const downStride = (f) => Math.max(1, Math.round(0.1 / f.dt_full));
+  // Downsample the control channels to the SAME rate as the pose arrays (f.dt),
+  // not a fixed 0.1 s. Otherwise control_meas is shorter than the position track
+  // and the HUD runs out of motor values partway through a block (the quad
+  // displays at 0.04 s, so a 0.1 s control stride dropped ~60% of the samples).
+  const downStride = (f) => Math.max(1, Math.round(f.dt / f.dt_full));
   return {
     id: `explorer_${ex.data.dataset}`,
     model_family: isQuad ? "quadrotor6dof" : "aircraft6dof",
