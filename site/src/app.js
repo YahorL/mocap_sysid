@@ -345,6 +345,16 @@ function bindControls() {
   document.querySelector("#playback-predict").addEventListener("click", () => {
     // On-the-fly free runs exist only for the flight-explorer dataset.
     if (!state.playbackTrackOverride) return;
+    // Datasets without the LinearSS default (e.g. the quad) respect the method
+    // picker, so "Predict here" with nothing checked would draw no line. Default
+    // to the dataset's own method so it shows immediately; the user can still
+    // uncheck it in the picker to hide the trace.
+    const methods = state.browserMethods || [];
+    if (state.selectedMethods.size === 0 && methods.length && !methods.includes("6DOF-LinearSS")) {
+      state.selectedMethods.add(methodKey(methods[0]));
+      window.dispatchEvent(new CustomEvent("methods-changed", { detail: { methods: Array.from(state.selectedMethods) } }));
+      render();
+    }
     window.dispatchEvent(new CustomEvent("explorer-anchor-request", { detail: { timeS: state.playbackTimeS } }));
   });
   document.addEventListener("pointerdown", (event) => {
@@ -830,12 +840,14 @@ function renderPlaybackMethodPicker() {
     row.append(box, swatch, name);
     menu.append(row);
   }
-  // With nothing checked the explorer falls back to LinearSS.
+  // Aircraft tiers free-run LinearSS by default; other datasets show nothing
+  // until a method is checked (the picker fully controls the prediction trace).
+  const noneLabel = methods.includes("6DOF-LinearSS") ? "LinearSS (default)" : "none";
   summary.textContent = checked.length === 1
     ? checked[0].replace("6DOF-", "")
     : checked.length
       ? `${checked.length} methods`
-      : "LinearSS (default)";
+      : noneLabel;
 }
 
 function renderDatasets() {

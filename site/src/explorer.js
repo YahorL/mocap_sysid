@@ -17,7 +17,7 @@ const DATA_URLS = {
 };
 const DEFAULT_DATASET = "sportcub_mocap_5_22_26";
 const LABEL_COLORS = { ground: "#8d6e63", ground_effect: "#26a69a", stabilized: "#5c7cfa", manual: "#f08c00" };
-const METHOD_COLORS = { "6DOF-NominalGreyBox": "#d62728", "6DOF-LinearSS": "#2ca02c", "6DOF-RidgeResidual": "#9467bd", "6DOF-GreyBoxOEM": "#e8a838", "6DOF-EquationError-LS": "#17becf", "6DOF-SINDy": "#e377c2", "6DOF-Koopman-EDMD": "#bcbd22", "6DOF-Symbolic-Stepwise": "#8c564b", "6DOF-Subspace-Hankel": "#1f77b4", "6DOF-GP-RBF": "#f7b6d2" };
+const METHOD_COLORS = { "6DOF-NominalGreyBox": "#d62728", "6DOF-LinearSS": "#2ca02c", "6DOF-RidgeResidual": "#9467bd", "6DOF-GreyBoxOEM": "#e8a838", "6DOF-EquationError-LS": "#17becf", "6DOF-SINDy": "#e377c2", "6DOF-Koopman-EDMD": "#bcbd22", "6DOF-Symbolic-Stepwise": "#8c564b", "6DOF-Subspace-Hankel": "#1f77b4", "6DOF-GP-RBF": "#f7b6d2", "Quad-GreyBox-OEM": "#22d3ee" };
 const MIN_SPEED = 2.5;
 const MAX_SPEED = 12.0;
 
@@ -626,15 +626,14 @@ function flight() {
 }
 
 function predictionMethods() {
-  // Free-run the leaderboard-selected methods the browser has parameters
-  // for; with no usable selection, fall back to LinearSS so Predict here
-  // always shows something.
+  // Free-run the methods checked in the playback picker. The aircraft tiers keep
+  // a default free-run (LinearSS) so "Predict here" always shows something; other
+  // datasets (e.g. the quadrotor) RESPECT the picker — unchecking the method
+  // hides its prediction instead of falling back to an always-on trace.
   const usable = Array.from(ex.selectedMethods).filter((m) => ex.data.methods.includes(m));
   if (usable.length) return usable;
-  // Fall back to a method this dataset actually has: LinearSS for the aircraft
-  // tiers, the quad grey-box for the quadrotor.
   if (ex.data.methods.includes("6DOF-LinearSS")) return ["6DOF-LinearSS"];
-  return ex.data.methods.length ? [ex.data.methods[0]] : [];
+  return [];
 }
 
 function recomputePredictions() {
@@ -984,7 +983,7 @@ function renderAll() {
   }
 }
 
-const METHOD_COLORS_HEX = { "6DOF-NominalGreyBox": 0xd62728, "6DOF-LinearSS": 0x2ca02c, "6DOF-RidgeResidual": 0x9467bd, "6DOF-GreyBoxOEM": 0xe8a838, "6DOF-EquationError-LS": 0x17becf, "6DOF-SINDy": 0xe377c2, "6DOF-Koopman-EDMD": 0xbcbd22, "6DOF-Symbolic-Stepwise": 0x8c564b, "6DOF-Subspace-Hankel": 0x1f77b4, "6DOF-GP-RBF": 0xf7b6d2 };
+const METHOD_COLORS_HEX = { "6DOF-NominalGreyBox": 0xd62728, "6DOF-LinearSS": 0x2ca02c, "6DOF-RidgeResidual": 0x9467bd, "6DOF-GreyBoxOEM": 0xe8a838, "6DOF-EquationError-LS": 0x17becf, "6DOF-SINDy": 0xe377c2, "6DOF-Koopman-EDMD": 0xbcbd22, "6DOF-Symbolic-Stepwise": 0x8c564b, "6DOF-Subspace-Hankel": 0x1f77b4, "6DOF-GP-RBF": 0xf7b6d2, "Quad-GreyBox-OEM": 0x22d3ee };
 
 function publishOverlay(timeS) {
   // Publish the segmentation-colored full-flight track and the free-run
