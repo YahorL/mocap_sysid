@@ -22,3 +22,7 @@ __pycache__/
 /dev/
 /data/data_20260522/
 *.egg-info/
+
+# Quadrotor raw flight logs (not committed; converted into data/quad_mocap_6_12_26_*.npz)
+/QuadData/
+/Quad_Data/
