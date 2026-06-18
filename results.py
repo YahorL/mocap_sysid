@@ -412,6 +412,19 @@ def web_data(args: argparse.Namespace) -> None:
     print(f"Exported {len(manifest['scenarios'])} scenarios at schema {manifest['schema_version']}")
 
 
+def flight_explorer_quad(args: argparse.Namespace) -> None:
+    """Build the quad flight explorer payload (site/public/data/flight_explorer_quad.json)."""
+    from models.quadrotor6dof.flight_explorer_export import export
+
+    export(
+        bin_path=args.bin,
+        bag_dir=args.bag,
+        output=args.output,
+        mass=args.mass,
+        max_nfev=args.max_nfev,
+    )
+
+
 def _plugin_dirs() -> list[Path]:
     plugin_root = METHOD_CODE / "plugins"
     if not plugin_root.exists():
@@ -562,6 +575,14 @@ def parse_args() -> argparse.Namespace:
     p_web = sub.add_parser("web-data", help="export current method results into site/public/data JSON")
     p_web.add_argument("--output", type=Path, default=ROOT / "site" / "public" / "data")
     p_web.set_defaults(func=web_data)
+
+    p_fe_quad = sub.add_parser("flight-explorer-quad", help="build the quad flight explorer payload (site/public/data/flight_explorer_quad.json)")
+    p_fe_quad.add_argument("--bin", type=Path, default=Path("QuadData/00000001.BIN"))
+    p_fe_quad.add_argument("--bag", type=Path, default=Path("QuadData/rosbag2_2026_06_12-16_41_31"))
+    p_fe_quad.add_argument("--output", type=Path, default=ROOT / "site" / "public" / "data" / "flight_explorer_quad.json")
+    p_fe_quad.add_argument("--mass", type=float, default=1.0, help="assumed airframe mass (kg) anchoring the scale")
+    p_fe_quad.add_argument("--max-nfev", type=int, default=120)
+    p_fe_quad.set_defaults(func=flight_explorer_quad)
 
     p_check = sub.add_parser("check-setup", help="run fast checks for the plugin, website, and model setup")
     p_check.set_defaults(func=check_setup)
