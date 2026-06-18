@@ -8,9 +8,12 @@
 // bare airframe alone cannot represent stabilized flight. Computing rollouts
 // client-side avoids exporting a trace per (segment, method) pair.
 
+import { makeQuadGreyboxStepper } from "./quad_dynamics.js";
+
 const DATA_URLS = {
   "sportcub_mocap_5_22_26": "./public/data/flight_explorer.json",
   "sportcub_mocap_4_17_26": "./public/data/flight_explorer_4_17.json",
+  "quad_mocap_6_12_26": "./public/data/flight_explorer_quad.json",
 };
 const DEFAULT_DATASET = "sportcub_mocap_5_22_26";
 const LABEL_COLORS = { ground: "#8d6e63", ground_effect: "#26a69a", stabilized: "#5c7cfa", manual: "#f08c00" };
@@ -546,6 +549,27 @@ function makeGroundStepper(ground, dt) {
 function rolloutFrom(flight, models, method, timeS) {
   const dt = flight.dt_full;
   const startIdx = Math.max(0, Math.round(timeS / dt));
+  if (ex.data.dynamics_type === "quadrotor6dof") {
+    const stepper = makeQuadGreyboxStepper(models.greybox, dt);
+    const rpms = flight.stick_full;                 // [m1,m2,m3,m4] RPM
+    const tracked = flight.tracked_full || rpms.map(() => 1);
+    const stride = Math.max(1, Math.round(0.1 / dt));
+    let x = estimateInitialState(flight, timeS);
+    const times = [], altitude = [], pitch = [], posEnu = [], quatEnu = [];
+    for (let k = startIdx; k < rpms.length - 1; k++) {
+      if (!tracked[k]) break;                       // stop the free-run at a mocap gap
+      if ((k - startIdx) % stride === 0) {
+        times.push(k * dt);
+        altitude.push(-x[2]);
+        pitch.push(eulerFromQuat([x[6], x[7], x[8], x[9]])[1]);
+        posEnu.push([x[1], x[0], -x[2]]);
+        quatEnu.push(quatMul(Q_NED_TO_ENU, normQuat([x[6], x[7], x[8], x[9]])));
+      }
+      x = stepper(x, rpms[k]);
+      if (!x.every(Number.isFinite)) break;
+    }
+    return { times, altitude, pitch, posEnu, quatEnu };
+  }
   const sticks = flight.stick_full;
   const labels = flight.labels_full;
   const modes = flight.mode_full || labels.map((label) => (label === 2 ? 1 : 0));
