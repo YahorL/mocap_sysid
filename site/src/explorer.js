@@ -995,6 +995,10 @@ function publishOverlay(timeS) {
     track: f.pos,
     origin: f.pos[0],
     dtFull: f.dt_full,
+    // Display spacing of `track` (= f.pos). The 3D playback windows the trail
+    // and indexes the measured track by this dt; it is NOT a fixed 0.1 s (the
+    // quad displays at ~0.0417 s, the aircraft at 0.1 s).
+    dt: f.dt,
     anchored: timeS != null && ex.anchorTimeS != null,
     labels: f.labels || null,
     tracked: f.tracked || (f.labels ? f.labels.map(() => 1) : f.pos.map(() => 1)),

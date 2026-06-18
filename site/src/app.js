@@ -1629,6 +1629,8 @@ function setPlaybackTrack(track, force = false) {
     const overlay = state.explorerOverlay;
     const shift = overlay.origin || [0, 0, 0];
     const shifted = (p) => enuToThree([p[0] - shift[0], p[1] - shift[1], p[2] - shift[2]]);
+    // Spacing of overlay.track; the quad displays at ~0.0417 s, not 0.1 s.
+    const trackDt = overlay.dt || 0.1;
     const labelColors = [0x8d6e63, 0x26a69a, 0x5c7cfa, 0xf08c00];
     // Datasets without per-sample phase labels (e.g. the quadrotor: one flight
     // mode) color the track by tracked/dropout only, not by phase.
@@ -1647,7 +1649,7 @@ function setPlaybackTrack(track, force = false) {
             new THREE.BufferGeometry().setFromPoints(runPoints),
             new THREE.LineBasicMaterial({ color: ovLabels ? (labelColors[ovLabels[runStart]] ?? 0x999999) : 0x3a4a5c, linewidth: 2 }),
           );
-          runLine.userData.times = { t0: runStart * 0.1, dt: 0.1, count: runPoints.length };
+          runLine.userData.times = { t0: runStart * trackDt, dt: trackDt, count: runPoints.length };
           playback.methodLines.push(runLine);
           playback.scene.add(runLine);
         }
@@ -1658,7 +1660,7 @@ function setPlaybackTrack(track, force = false) {
           new THREE.BufferGeometry().setFromPoints([shifted(overlay.track[Math.max(0, runStart - 1)]), shifted(overlay.track[k])]),
           new THREE.LineDashedMaterial({ color: 0x888888, dashSize: 0.25, gapSize: 0.18, transparent: true, opacity: 0.8 }),
         );
-        gapLine.userData.times = { t0: Math.max(0, runStart - 1) * 0.1, dt: Math.max((k - runStart + 1) * 0.1, 0.1), count: 2 };
+        gapLine.userData.times = { t0: Math.max(0, runStart - 1) * trackDt, dt: Math.max((k - runStart + 1) * trackDt, trackDt), count: 2 };
         gapLine.computeLineDistances();
         playback.methodLines.push(gapLine);
         playback.scene.add(gapLine);
@@ -1832,7 +1834,8 @@ function applyTrailWindow(playback, segment) {
   const head = playback.trailHead;
   if (headExact && playback.aircraft.visible && overlay.track?.length) {
     const labelColors = [0x8d6e63, 0x26a69a, 0x5c7cfa, 0xf08c00];
-    const index = clamp(Math.floor(tNow / 0.1), 0, overlay.track.length - 1);
+    const trackDt = overlay.dt || 0.1;
+    const index = clamp(Math.floor(tNow / trackDt), 0, overlay.track.length - 1);
     const shift = overlay.origin || [0, 0, 0];
     const point = overlay.track[index];
     const v0 = enuToThree([point[0] - shift[0], point[1] - shift[1], point[2] - shift[2]]);
