@@ -28,6 +28,7 @@ def test_export_quad_flight_explorer(tmp_path):
         assert abs(f["time"][0]) < 1e-9, "each block is re-based to t=0"
         assert f["time"][-1] >= 1.5 - 1e-6, "blocks are at least min-block length"
         assert float(np.mean(f["tracked_full"])) >= 0.5, "each block is mostly tracked"
+        assert len(f["segments"]) >= 1, "every block has at least one usable window"
         assert len(f["state"]) == n and len(f["state"][0]) == 13
         assert len(f["pos"]) == n and len(f["quat"]) == n
         nf = len(f["stick_full"])

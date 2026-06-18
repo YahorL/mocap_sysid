@@ -237,8 +237,16 @@ def export(
 
     # Split the gappy flight into clean tracking blocks; each becomes a flight.
     blocks = tracking_blocks(valid, dt_full, gap_split_s, min_block_s, min_tracked_frac)
+    # Keep only blocks that contain at least one clean train/validation window.
+    # A block with no window has no continuous usable data (too short/fragmented
+    # to fit a 2 s window) and renders empty (e.g. flat/zero motor channels).
+    blocks = [
+        (b0, b1)
+        for b0, b1 in blocks
+        if any(b0 <= s and e <= b1 for s, e, *_ in window_rows)
+    ]
     if not blocks:
-        raise RuntimeError("no tracking blocks; check the mocap validity")
+        raise RuntimeError("no tracking blocks with usable windows")
     flights = [
         build_block_flight(
             i, b0, b1,

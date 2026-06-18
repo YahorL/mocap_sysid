@@ -235,7 +235,9 @@ function bindControls() {
       state.playback.push(event.detail.track);
     }
     state.playbackTrackOverride = event.detail.track?.id || `explorer_${event.detail.scenario}`;
-    state.modelFamily = "aircraft6dof";
+    // Keep the model-family selector in sync with the explorer's dataset (the
+    // track carries its family); do not hard-code aircraft, or the quad shows "6DOF".
+    state.modelFamily = event.detail.track?.model_family || "aircraft6dof";
     state.scenario = event.detail.scenario || "sportcub_mocap_5_22_26";
     state.playbackSegmentIndex = flightIndex;
     state.playbackTimeS = timeS || 0;
