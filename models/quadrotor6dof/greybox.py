@@ -5,18 +5,21 @@ import casadi as ca
 import numpy as np
 from .model import Quad6DOFConfig
 
-THETA_NAMES = ("mass", "Ixx", "Iyy", "Izz", "arm_length", "k_thrust", "k_torque", "lin_drag")
+THETA_NAMES = ("mass", "Ixx", "Iyy", "Izz", "arm_length", "k_thrust", "k_torque",
+               "lin_drag", "tau_bx", "tau_by", "tau_bz")
 
 
 def config_to_theta(cfg: Quad6DOFConfig) -> np.ndarray:
     return np.array([cfg.mass, cfg.inertia[0], cfg.inertia[1], cfg.inertia[2],
-                     cfg.arm_length, cfg.k_thrust, cfg.k_torque, cfg.lin_drag], float)
+                     cfg.arm_length, cfg.k_thrust, cfg.k_torque, cfg.lin_drag,
+                     cfg.torque_bias[0], cfg.torque_bias[1], cfg.torque_bias[2]], float)
 
 
 def theta_to_config(theta: np.ndarray) -> Quad6DOFConfig:
     t = np.asarray(theta, float)
     return Quad6DOFConfig(mass=t[0], inertia=(t[1], t[2], t[3]), arm_length=t[4],
-                          k_thrust=t[5], k_torque=t[6], lin_drag=t[7])
+                          k_thrust=t[5], k_torque=t[6], lin_drag=t[7],
+                          torque_bias=(t[8], t[9], t[10]))
 
 
 def build_casadi_dynamics(dt: float, gravity: float = 9.81):
@@ -24,6 +27,7 @@ def build_casadi_dynamics(dt: float, gravity: float = 9.81):
     u = ca.SX.sym("u", 4)              # rpm
     p = ca.SX.sym("p", len(THETA_NAMES))
     m, Ixx, Iyy, Izz, L, kT, kQ, kD = (p[i] for i in range(8))
+    tau_bx, tau_by, tau_bz = p[8], p[9], p[10]   # constant body-frame trim torque
 
     vel = x[3:6]
     qw, qx, qy, qz = x[6], x[7], x[8], x[9]
@@ -52,9 +56,9 @@ def build_casadi_dynamics(dt: float, gravity: float = 9.81):
     f_body = ca.vertcat(-kD*vel[0], -kD*vel[1], -Ftot - kD*vel[2])   # thrust along -z
     vel_dot = f_body / m + g_body - ca.cross(rates, vel)
     rates_dot = ca.vertcat(
-        (tau_x - (Izz - Iyy)*qr*rr) / Ixx,
-        (tau_y - (Ixx - Izz)*pr*rr) / Iyy,
-        (tau_z - (Iyy - Ixx)*pr*qr) / Izz,
+        (tau_x + tau_bx - (Izz - Iyy)*qr*rr) / Ixx,
+        (tau_y + tau_by - (Ixx - Izz)*pr*rr) / Iyy,
+        (tau_z + tau_bz - (Iyy - Ixx)*pr*qr) / Izz,
     )
     q_dot = 0.5 * ca.vertcat(
         -qx*pr - qy*qr - qz*rr,

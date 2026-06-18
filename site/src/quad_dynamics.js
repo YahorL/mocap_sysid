@@ -19,7 +19,8 @@ function rotationBodyToInertial(q) {
 function matVec(m, v) { return [m[0][0]*v[0]+m[0][1]*v[1]+m[0][2]*v[2], m[1][0]*v[0]+m[1][1]*v[1]+m[1][2]*v[2], m[2][0]*v[0]+m[2][1]*v[1]+m[2][2]*v[2]]; }
 function matTVec(m, v) { return [m[0][0]*v[0]+m[1][0]*v[1]+m[2][0]*v[2], m[0][1]*v[0]+m[1][1]*v[1]+m[2][1]*v[2], m[0][2]*v[0]+m[1][2]*v[1]+m[2][2]*v[2]]; }
 
-// Continuous-time RHS. p = {mass,Ixx,Iyy,Izz,arm_length,k_thrust,k_torque,lin_drag,gravity}
+// Continuous-time RHS. p = {mass,Ixx,Iyy,Izz,arm_length,k_thrust,k_torque,lin_drag,
+//   tau_bx,tau_by,tau_bz,gravity}. tau_b* (constant body trim torque) default 0.
 export function quadRhs(x, rpm, p) {
   const vel = [x[3], x[4], x[5]];
   const quat = normQuat([x[6], x[7], x[8], x[9]]);
@@ -42,10 +43,11 @@ export function quadRhs(x, rpm, p) {
     fBody[1]/p.mass + gBody[1] - (rates[2]*vel[0] - rates[0]*vel[2]),
     fBody[2]/p.mass + gBody[2] - (rates[0]*vel[1] - rates[1]*vel[0]),
   ];
+  const tbx = p.tau_bx || 0, tby = p.tau_by || 0, tbz = p.tau_bz || 0;
   const ratesDot = [
-    (tauX - (p.Izz - p.Iyy)*rates[1]*rates[2]) / p.Ixx,
-    (tauY - (p.Ixx - p.Izz)*rates[0]*rates[2]) / p.Iyy,
-    (tauZ - (p.Iyy - p.Ixx)*rates[0]*rates[1]) / p.Izz,
+    (tauX + tbx - (p.Izz - p.Iyy)*rates[1]*rates[2]) / p.Ixx,
+    (tauY + tby - (p.Ixx - p.Izz)*rates[0]*rates[2]) / p.Iyy,
+    (tauZ + tbz - (p.Iyy - p.Ixx)*rates[0]*rates[1]) / p.Izz,
   ];
   const [q0, q1, q2, q3] = quat;
   const [pp, qq, rr] = rates;

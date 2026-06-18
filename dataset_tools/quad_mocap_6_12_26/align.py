@@ -35,6 +35,28 @@ def body_rates_from_quat(t: np.ndarray, quat: np.ndarray) -> np.ndarray:
     return pqr
 
 
+def lowpass_quaternion(quat: np.ndarray, fs: float, fc: float = 12.0) -> np.ndarray:
+    """Zero-phase low-pass a quaternion stream (component-wise) and renormalize.
+
+    Used to suppress mocap quaternion jitter before finite-differencing it into
+    body rates. fc must be well below fs/2; for short streams (filtfilt needs a
+    few times the filter order in samples) the input is returned unchanged.
+    """
+    quat = np.asarray(quat, float)
+    nyq = fs / 2.0
+    if quat.shape[0] < 13 or fc <= 0 or fc >= nyq:
+        return quat
+    b, a = butter(2, fc / nyq)
+    sm = np.stack([filtfilt(b, a, quat[:, c]) for c in range(quat.shape[1])], axis=1)
+    norm = np.linalg.norm(sm, axis=1, keepdims=True)
+    norm[norm < 1e-9] = 1.0
+    sm = sm / norm
+    # keep the same hemisphere as the input (avoid sign flips after filtering)
+    flip = np.sum(sm * quat, axis=1) < 0
+    sm[flip] *= -1.0
+    return sm
+
+
 def estimate_time_offset(t_ref, sig_ref, t_bin, sig_bin, grid_hz=100.0):
     """Return (offset_seconds, quality) such that t_bin + offset ≈ t_ref.
 

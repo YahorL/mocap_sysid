@@ -52,13 +52,29 @@ def equation_error_init(x: np.ndarray, rpm: np.ndarray, dt: float,
     num = float(np.dot(yaw_drive, izz * wdot[:, 2]))
     den = float(np.dot(yaw_drive, yaw_drive)) + 1e-12
     k_torque = max(num / den, 1e-12)
+    # Steady trim torque: the mean body torque the symmetric allocation cannot
+    # explain (CG offset / motor-prop asymmetry). Without it a free-run tumbles.
+    ixx, iyy, izz = cfg0.inertia
+    a = cfg0.arm_length / np.sqrt(2.0)
+    thr = k_thrust * rpm2                                   # [n,4]
+    tau_x_model = a * (-thr[:, 0] + thr[:, 1] + thr[:, 2] - thr[:, 3])
+    tau_y_model = a * (thr[:, 0] - thr[:, 1] + thr[:, 2] - thr[:, 3])
+    tau_z_model = k_torque * (rpm2 * spin).sum(axis=1)
+    pr, qr, rr = rates[:, 0], rates[:, 1], rates[:, 2]
+    # Median (not mean): brief aggressive flips / mocap glitches spike wdot to
+    # thousands of rad/s^2 over a handful of samples and would bias a mean trim.
+    bias_x = float(np.median(ixx * wdot[:, 0] + (izz - iyy) * qr * rr - tau_x_model))
+    bias_y = float(np.median(iyy * wdot[:, 1] + (ixx - izz) * pr * rr - tau_y_model))
+    bias_z = float(np.median(izz * wdot[:, 2] + (iyy - ixx) * pr * qr - tau_z_model))
     cfg = Quad6DOFConfig(mass=m, inertia=cfg0.inertia, arm_length=cfg0.arm_length,
-                         k_thrust=k_thrust, k_torque=k_torque, lin_drag=cfg0.lin_drag)
+                         k_thrust=k_thrust, k_torque=k_torque, lin_drag=cfg0.lin_drag,
+                         torque_bias=(bias_x, bias_y, bias_z))
     return gb.config_to_theta(cfg)
 
 
-THETA_BOUNDS_LO = np.array([0.1, 1e-3, 1e-3, 1e-3, 0.05, 1e-9, 1e-11, 0.0])
-THETA_BOUNDS_HI = np.array([5.0, 0.2, 0.2, 0.4, 0.6, 5e-7, 5e-8, 2.0])
+# bounds for (mass, Ixx, Iyy, Izz, arm, kT, kQ, kD, tau_bx, tau_by, tau_bz)
+THETA_BOUNDS_LO = np.array([0.1, 1e-3, 1e-3, 1e-3, 0.05, 1e-9, 1e-11, 0.0, -0.5, -0.5, -0.5])
+THETA_BOUNDS_HI = np.array([5.0, 0.2, 0.2, 0.4, 0.6, 5e-7, 5e-8, 2.0, 0.5, 0.5, 0.5])
 
 
 def _chunk_rollout(rk4, theta, x, rpm, stride):
@@ -90,11 +106,21 @@ MASS_INDEX = gb.THETA_NAMES.index("mass")
 
 
 def fit_quad_greybox(x: np.ndarray, rpm: np.ndarray, dt: float,
-                     stride: int = 24, max_nfev: int = 100,
+                     stride: int = 240, max_nfev: int = 100,
                      mass: float | None = None) -> dict:
     """Output-error grey-box fit: simulate stride-step rollouts from segment
     starts and minimise pose (position + sign-aligned quaternion) error over the
     parameter vector, seeded from the equation-error estimate.
+
+    Rollout horizon (``stride``): a quadrotor is open-loop unstable in attitude,
+    so a very short fit horizon (0.1 s) leaves the trim torque and inertias
+    essentially unconstrained -- the optimiser drives them to non-physical
+    bound-hitting values that score well on 0.1 s chunks yet make a multi-second
+    free-run tumble and fall. Fitting at a 1 s horizon (stride 240 @ 240 Hz)
+    constrains the parameters on the timescale the model is actually integrated
+    for (the website free-run, longer-horizon prediction), yielding physical
+    inertias and a trim that holds attitude. The leaderboard's reported NRMSE is
+    still scored on 0.1 s chunks (a different, unchanged metric).
 
     Scale anchoring (important): with motor rpm^2 as the only input and pose as
     the only output, the rigid-body trajectory is *exactly* invariant under a

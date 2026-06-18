@@ -21,6 +21,11 @@ class Quad6DOFConfig:
     k_thrust: float = 4.0e-8       # f = k_thrust * rpm^2  (N per (rpm)^2)
     k_torque: float = 1.0e-9       # yaw torque = k_torque * rpm^2
     lin_drag: float = 0.10         # body linear drag coefficient (N per m/s)
+    # Constant body-frame trim torque (N*m). A real quad hovers with asymmetric
+    # motor RPMs to trim out CG offset / motor-prop variance; the symmetric thrust
+    # allocation alone would read that as a persistent torque and make a free-run
+    # tumble. This bias absorbs the steady trim so a trimmed hover nets ~zero.
+    torque_bias: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 # X-frame: motor positions in body FRD (x fwd, y right), and spin sign (+CCW).
@@ -47,6 +52,7 @@ def forces_and_moments(x: np.ndarray, rpm: np.ndarray, cfg: Quad6DOFConfig):
     for i in range(4):
         moment_body += np.cross(pos[i], f_vec * thrust[i])      # roll/pitch
     moment_body[2] += np.sum(spin * cfg.k_torque * rpm2)        # yaw reaction
+    moment_body += np.asarray(cfg.torque_bias, dtype=float)     # steady hover trim
     # simple linear body drag opposing body velocity
     force_body += -cfg.lin_drag * x[3:6]
     return force_body, moment_body

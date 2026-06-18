@@ -19,25 +19,46 @@ dynamics are out of scope — RPM is the model input).
   - Roll/pitch torques from the thrust-position cross product.
   - Yaw torque `tau_z = k_torque * sum(spin_i * rpm_i^2)` with spin signs
     `[+1, +1, -1, -1]` (CCW, CCW, CW, CW).
+  - A constant **body-frame trim torque** `(tau_bx, tau_by, tau_bz)` added to the
+    moments. A real quad hovers with asymmetric motor RPMs to trim out CG offset
+    and motor/prop variance; without this term the symmetric thrust allocation
+    reads that steady asymmetry as a persistent torque and an open-loop free-run
+    tumbles and falls.
   - A simple linear body drag `-lin_drag * v_body`.
 - **Dynamics**: rigid-body Newton-Euler with gravity rotated into the body frame,
   Coriolis terms, and quaternion kinematics. Integrated with RK4 (`rk4_step`).
 - **CasADi grey-box** (`greybox.py`): the same dynamics as a differentiable
   CasADi `Function` plus an RK4 step `build_casadi_dynamics(dt)`, parameterized by
-  `theta = (mass, Ixx, Iyy, Izz, arm_length, k_thrust, k_torque, lin_drag)`.
+  `theta = (mass, Ixx, Iyy, Izz, arm_length, k_thrust, k_torque, lin_drag,
+  tau_bx, tau_by, tau_bz)` (11 parameters).
 
 ## Identification pipeline
 
+0. **Clean body rates** (dataset, `dataset_tools/.../transforms.py`): the state's
+   `(p, q, r)` are a finite-difference of the mocap quaternion. A raw 240 Hz diff
+   amplifies quaternion jitter by `1/dt` (RMS ~6 rad/s, ~5x the true rotation
+   rate), which poisons both the equation-error init and any free-run. The
+   quaternion is therefore low-passed (zero-phase, 12 Hz, **per contiguous valid
+   run** so the filter never rings across a slerp-filled gap) before differencing;
+   the stored attitude is still the raw measured quaternion. Rate RMS drops to
+   ~1.4 rad/s.
 1. **Equation-error initialization** (`greybox_oem_fit.equation_error_init`):
    coarse `k_thrust/mass` from a vertical force balance regressed on `sum(rpm^2)`,
-   and `k_torque` from a yaw-torque balance, seeded from a nominal config.
+   `k_torque` from a yaw-torque balance, and the trim torque from the **median**
+   (robust to brief flip/glitch spikes) of the body torque the symmetric
+   allocation cannot explain.
 2. **Output-error (OEM) fit** (`fit_quad_greybox`): `least_squares` (TRF) over the
    free parameters, minimizing the **pose residual** (position + sign-aligned
-   quaternion) of stride-24 (0.1 s) open-loop rollouts launched from segment
-   starts.
+   quaternion) of **stride-240 (1 s)** open-loop rollouts. A quadrotor is open-loop
+   unstable in attitude, so a 0.1 s fit horizon leaves the trim and inertias
+   unconstrained — the optimiser drives them to bound-hitting values that score
+   well on 0.1 s chunks yet make a multi-second free-run tumble. Fitting at the
+   timescale the model is integrated for (the website free-run) yields physical
+   inertias and a trim that holds attitude.
 3. **Comparison suite** (`comparison_suite.py`): loads the canonical train/validation
    splits (concatenating valid segments), fits on train, and evaluates per-state
-   rollout NRMSE on the held-out validation flight.
+   rollout NRMSE on the held-out validation flight (scored on 0.1 s chunks — a
+   separate metric from the fit horizon).
 
 ## Identified results (this run)
 
@@ -48,39 +69,49 @@ anchor (`--mass 1.0`):
 Assumed mass anchor: 1.0 kg (pass --mass <weighed kg> for absolute scale)
 Identified quad parameters (k_thrust/k_torque/inertia are conditional on the mass anchor):
   mass         = 1  [assumed anchor]
-  Ixx          = 0.0137951
-  Iyy          = 0.0134731
-  Izz          = 0.0258435
-  arm_length   = 0.162245
-  k_thrust     = 1.41727e-08
-  k_torque     = 1.32493e-09
-  lin_drag     = 0.275108
+  Ixx          = 0.0108306
+  Iyy          = 0.010325
+  Izz          = 0.0338675
+  arm_length   = 0.144752
+  k_thrust     = 1.52e-08
+  k_torque     = 1.95e-08
+  lin_drag     = 0.643335
+  tau_bx       = 0.00707115
+  tau_by       = 0.0690833
+  tau_bz       = -0.0399995
 Scale-invariant identifiable ratios (independent of the mass anchor):
-  k_thrust/mass        = 1.41727e-08
-  arm*k_thrust/Ixx     = 1.66686e-07
-  arm*k_thrust/Iyy     = 1.7067e-07
-  k_torque/Izz         = 5.12673e-08
-train nrmse = 0.0191
-validation overall nrmse (scale-invariant fit quality) = 0.8950
-validation per-state nrmse = [0.006, 0.011, 0.005, 0.336, 0.308, 0.368, 0.026, 0.055, 0.087, 0.021, 4.602, 4.387, 1.423]
+  k_thrust/mass        = 1.517e-08
+  arm*k_thrust/Ixx     = 2.02752e-07
+  arm*k_thrust/Iyy     = 2.12681e-07
+  k_torque/Izz         = 5.74548e-07
+train nrmse = 0.0769
+validation overall nrmse (scale-invariant fit quality) = 0.2339
+validation per-state nrmse = [0.006, 0.01, 0.005, 0.286, 0.22, 0.129, 0.014, 0.01, 0.011, 0.017, 0.457, 0.42, 1.457]
 ```
 
 Per-state NRMSE maps to
 `[x_n, y_e, z_d, u, v, w, q_w, q_x, q_y, q_z, p, q, r]`:
 
-- **Position** `(x_n, y_e, z_d)`: 0.006 / 0.011 / 0.005 — excellent.
-- **Attitude quaternion** `(q_w..q_z)`: 0.026 / 0.055 / 0.087 / 0.021 — excellent.
-- Body velocity `(u, v, w)`: 0.34 / 0.31 / 0.37 — good.
-- Body rates `(p, q, r)`: 4.6 / 4.4 / 1.4 — large.
+- **Position** `(x_n, y_e, z_d)`: 0.006 / 0.01 / 0.005 — excellent.
+- **Attitude quaternion** `(q_w..q_z)`: 0.014 / 0.01 / 0.011 / 0.017 — excellent.
+- Body velocity `(u, v, w)`: 0.29 / 0.22 / 0.13 — good.
+- Body rates `(p, q, r)`: 0.46 / 0.42 / 1.46 — roll/pitch fair, yaw rate poor.
 
-The model is **identified and judged on pose (position + attitude)**, and it
-predicts held-out flight on those channels very well. The body-rate channels are
-not part of the fit objective; they are high-bandwidth and noisy (peak-to-peak
-54–79 rad/s) so a 0.1 s open-loop rigid-body rollout diverges on them, which
-dominates the `nrmse_overall = 0.895`. All identified parameters are positive,
-finite, physically plausible for a ~1 kg quad (inertias ~0.013–0.026 kg·m², arm
-~0.16 m), and sit comfortably in the interior of their bounds (none pinned). The
-fit passes the Phase 9 sanity gate: it reproduces the held-out flight's pose.
+The model is **identified and judged on pose (position + attitude)** and predicts
+held-out flight on those channels very well. With the clean (low-passed) rates and
+the trim torque, the roll/pitch-rate NRMSE dropped from ~4.5 to ~0.45; yaw rate
+(`r`, 1.46) stays poor — yaw is weakly excited and barely identifiable from
+pose, but it does not affect the altitude/attitude hold.
+
+**Free-run quality (the website "Predict here").** A continuous open-loop RK4
+free-run, driven by the recorded motor RPM from an arbitrary in-flight anchor,
+now holds the measured altitude within **~1.5 m for the full ~8–12 s blocks**
+(it was diverging by tens of metres within ~3 s before this fix). The recorded
+motor commands embody the real quad's stabilizing control, so a well-matched
+model stays on track open-loop; `tests/test_free_run.py` asserts the divergence
+stays bounded. All identified parameters are positive, finite, and physically
+plausible for a ~1 kg quad (inertias ~0.010–0.034 kg·m², arm ~0.14 m), interior
+to their bounds.
 
 ## Reproduce
 
@@ -98,7 +129,7 @@ pass it explicitly, e.g. `--mass 0.92`.
 
 From an `rpm^2` input and a pose-only output, the rigid-body trajectory is
 **exactly invariant** under a joint rescaling of
-`(mass, Ixx, Iyy, Izz, k_thrust, k_torque, lin_drag)` by any common factor
+`(mass, Ixx, Iyy, Izz, k_thrust, k_torque, lin_drag, tau_bx, tau_by, tau_bz)` by any common factor
 (verified empirically: the residual is bit-for-bit unchanged across scale factors
 0.7–1.6). Consequently:
 

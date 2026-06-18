@@ -110,7 +110,7 @@ def convert_logs(bin_path: Path, bag_dir: Path) -> dict[str, np.ndarray]:
     rpm = resample_linear(grid, esc_t_ref, log["esc"]["rpm"])
 
     # --- derive 13-state + euler ---
-    state = tf.derive_state(grid, pos_ned, quat_ned)
+    state = tf.derive_state(grid, pos_ned, quat_ned, valid=valid)
     euler = np.stack([_euler_from_quat(q) for q in quat_ned], axis=0)
 
     pose = np.concatenate([pos_enu, quat_enu], axis=1)       # x_e,y_n,z_u, q (ENU)

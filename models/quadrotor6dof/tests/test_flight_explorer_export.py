@@ -17,7 +17,9 @@ def test_export_quad_flight_explorer(tmp_path):
     assert d["control_signed"] == [False, False, False, False]
     assert d["methods"] == ["Quad-GreyBox-OEM"]
     gb = d["models"]["greybox"]
-    assert gb["parameter_names"][0] == "mass" and len(gb["parameters"]) == 8
+    # 8 physical params + 3 constant body trim torques (tau_bx/by/bz).
+    assert gb["parameter_names"][0] == "mass" and len(gb["parameters"]) == 11
+    assert gb["parameter_names"][-3:] == ["tau_bx", "tau_by", "tau_bz"]
     # The flight is split into multiple clean tracking blocks (not one gappy flight).
     assert len(d["flights"]) > 1, "flight should be split into multiple tracking blocks"
     total_segs = 0

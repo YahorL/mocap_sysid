@@ -68,18 +68,42 @@ def _moving_average(values: np.ndarray, window: int) -> np.ndarray:
 
 
 def derive_state(t: np.ndarray, pos_ned: np.ndarray, quat_ned: np.ndarray,
-                 smooth_window: int = 7) -> np.ndarray:
+                 smooth_window: int = 7, rate_cutoff_hz: float = 12.0,
+                 valid: np.ndarray | None = None) -> np.ndarray:
     """Build the 13-state [pos, body vel, quat, body rates] from NED pose.
 
     Velocities come from differentiating smoothed NED position, then rotating
-    into the body frame. Body rates come from the quaternion stream.
+    into the body frame. Body rates come from a *low-passed* quaternion stream.
+
+    Rate smoothing (important): a raw finite-difference of the mocap quaternion
+    at the 240 Hz grid amplifies quaternion jitter by 1/dt, producing body rates
+    whose RMS is ~5x the true attitude rotation rate (peaks of tens of rad/s of
+    pure noise). Integrating those noisy rates makes an open-loop free-run of the
+    identified model tumble and fall, and it corrupts the equation-error inertia
+    estimate. We therefore low-pass the quaternion (zero-phase, ~12 Hz -- well
+    above a quad's real attitude bandwidth, below the noise floor) before
+    differencing. The attitude stored in the state is the measured quaternion;
+    only the derived rate channels are filtered.
     """
-    from .align import body_rates_from_quat
+    from .align import body_rates_from_quat, lowpass_quaternion
 
     n = len(t)
     pos_s = _moving_average(pos_ned, smooth_window)
     vel_ned = np.gradient(pos_s, t, axis=0)
-    pqr = body_rates_from_quat(t, quat_ned)
+    fs = (n - 1) / (t[-1] - t[0]) if (n > 1 and t[-1] > t[0]) else 240.0
+    # Low-pass the quaternion before differencing, but per contiguous valid run:
+    # filtering across a slerp-filled mocap gap makes the zero-phase Butterworth
+    # ring at the discontinuity and inject spurious rate spikes into otherwise
+    # clean windows. Outside the valid runs the rates are unused (gap = invalid).
+    quat_lp = quat_ned.copy()
+    if valid is None:
+        quat_lp = lowpass_quaternion(quat_ned, fs, rate_cutoff_hz)
+    else:
+        valid = np.asarray(valid, bool)
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], valid.view(np.int8), [0]))))
+        for s, e in zip(edges[0::2], edges[1::2]):       # [s, e) contiguous valid runs
+            quat_lp[s:e] = lowpass_quaternion(quat_ned[s:e], fs, rate_cutoff_hz)
+    pqr = body_rates_from_quat(t, quat_lp)
     state = np.zeros((n, 13))
     state[:, 0:3] = pos_ned
     for k in range(n):
