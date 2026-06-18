@@ -1,17 +1,34 @@
 # models/quadrotor6dof/comparison_suite.py
-"""Run the quad grey-box identification on the canonical quad dataset."""
+"""Run the quad system-identification methods on the canonical quad dataset.
+
+The suite is parameterized over a list of methods so the leaderboard shows a
+progression: a no-fit nominal grey-box, an equation-error (least-squares) fit,
+an output-error (CasADi RK4) fit, and a physics+learned-residual hybrid. Each
+method is reduced to a ``predict(x_seg, u_seg) -> ndarray[n, 13]`` callable so
+the evaluation / RMSE / trace code is shared.
+"""
 from __future__ import annotations
 import argparse
 import json
+import time
 from pathlib import Path
 import numpy as np
 
 from . import greybox as gb
-from .greybox_oem_fit import fit_quad_greybox, _chunk_rollout, _pose_residual
+from .greybox_oem_fit import (
+    fit_quad_greybox, equation_error_init, _chunk_rollout, _pose_residual,
+    THETA_BOUNDS_LO, THETA_BOUNDS_HI, MASS_INDEX,
+)
+from .model import Quad6DOFConfig
 from models.aircraft6dof.comparison_suite import (
     nrmse_score, write_results, quat_wxyz_from_rotation, NED_TO_ENU, WEB_TRACE_MAX_POINTS,
 )
 from models.aircraft6dof.model import rotation_body_to_inertial
+
+
+# Dynamic-derivative indices the learned residual corrects: body velocity (3:6)
+# and body rates (10:13). Position (0:3) and quaternion (6:10) are kinematic.
+DYN_IDX = [3, 4, 5, 10, 11, 12]
 
 
 def load_quad_split(path: Path) -> dict:
@@ -28,13 +45,105 @@ def load_quad_split(path: Path) -> dict:
             "dt": dt, "x_segs": x_segs, "u_segs": u_segs}
 
 
-def evaluate(split: dict, theta: np.ndarray, stride: int = 24) -> dict:
-    _dyn, rk4 = gb.build_casadi_dynamics(split["dt"])
+# --------------------------------------------------------------------------- #
+# Learned linear (ridge) residual on the dynamic-state derivatives (UDE-style).
+# --------------------------------------------------------------------------- #
+def _residual_features(x, u):
+    """Per-sample feature vector (10): normalized rpm^2 plus body vel / body rate.
+
+    x:(13,), u:(4,). rpm^2 is scaled by 1e8 to keep features O(1)."""
+    r2 = (np.asarray(u, float) ** 2) / 1e8
+    x = np.asarray(x, float)
+    return np.concatenate([r2, x[3:6], x[10:13]])
+
+
+class RidgeResidual:
+    """Standardized linear map from features to the 6 dynamic-state derivatives."""
+
+    def __init__(self, W, mu, sd):   # W:(11,6)=bias+10feat, mu/sd:(10,)
+        self.W, self.mu, self.sd = W, mu, sd
+
+    @property
+    def weight_count(self) -> int:
+        return int(self.W.size)
+
+    def predict(self, x, u):
+        z = (_residual_features(x, u) - self.mu) / self.sd
+        return np.concatenate([[1.0], z]) @ self.W   # (6,) added to xdot[DYN_IDX]
+
+
+def fit_ridge_residual(x, rpm, dt, theta, lam=10.0) -> RidgeResidual:
+    """Ridge-regress the equation-error residual (measured minus physics RHS) of
+    the dynamic-state derivatives onto standardized features; the bias term is
+    not penalized."""
+    dynamics, _ = gb.build_casadi_dynamics(dt)
+    feats = np.array([_residual_features(x[k], rpm[k]) for k in range(len(x))])
+    vdot = np.gradient(x[:, 3:6], dt, axis=0)
+    wdot = np.gradient(x[:, 10:13], dt, axis=0)
+    meas = np.column_stack([vdot, wdot])
+    phys = np.array([np.asarray(dynamics(x[k], rpm[k], theta)).flatten()[DYN_IDX]
+                     for k in range(len(x))])
+    target = meas - phys
+    mu = feats.mean(0); sd = feats.std(0) + 1e-9
+    Z = (feats - mu) / sd
+    Zb = np.column_stack([np.ones(len(Z)), Z])
+    A = Zb.T @ Zb + lam * np.eye(Zb.shape[1])
+    A[0, 0] -= lam   # don't penalize the bias
+    W = np.linalg.solve(A, Zb.T @ target)
+    return RidgeResidual(W, mu, sd)
+
+
+def make_predictor(theta, residual, dt, stride=24):
+    """Return a ``predict(x_seg, u_seg) -> ndarray[n, 13]`` callable that rolls
+    out the (optionally residual-augmented) dynamics in stride-length chunks."""
+    dynamics, rk4 = gb.build_casadi_dynamics(dt)
+    if residual is None:
+        return lambda xs, us: _chunk_rollout(rk4, theta, xs, us, stride)
+
+    def rhs(x, u):
+        xd = np.asarray(dynamics(x, u, theta)).flatten()
+        xd[DYN_IDX] = xd[DYN_IDX] + residual.predict(x, u)
+        return xd
+
+    def step(x, u):
+        k1 = rhs(x, u); k2 = rhs(x + 0.5 * dt * k1, u)
+        k3 = rhs(x + 0.5 * dt * k2, u); k4 = rhs(x + dt * k3, u)
+        o = x + (dt / 6.0) * (k1 + 2 * k2 + 2 * k3 + k4)
+        o[6:10] = o[6:10] / np.linalg.norm(o[6:10])
+        return o
+
+    def predict(xs, us):
+        n = len(xs)
+        pred = np.array(xs, float).copy()
+        for s in range(0, n - 1, stride):
+            xk = xs[s].copy()
+            for j in range(1, min(stride, n - s)):
+                xk = step(xk, us[s + j - 1])
+                pred[s + j] = xk
+        return pred
+
+    return predict
+
+
+def _as_predictor(split, predict_or_theta, stride):
+    """Accept either a predict callable or a raw theta vector (legacy callers)."""
+    if callable(predict_or_theta):
+        return predict_or_theta
+    return make_predictor(np.asarray(predict_or_theta, float), None, split["dt"], stride=stride)
+
+
+def evaluate(split: dict, predict, stride: int = 24) -> dict:
+    """Per-state and overall NRMSE of stride-length chunk rollouts.
+
+    ``predict`` is a ``predict(x_seg, u_seg) -> ndarray[n, 13]`` callable; a raw
+    theta vector is also accepted for backward compatibility.
+    """
+    predict = _as_predictor(split, predict, stride)
     per_state = []
     for x_seg, u_seg in zip(split["x_segs"], split["u_segs"]):
         if len(x_seg) < stride + 2:
             continue
-        pred = _chunk_rollout(rk4, theta, x_seg, u_seg, stride)
+        pred = predict(x_seg, u_seg)
         per_state.append([nrmse_score(pred[:, i], x_seg[:, i]) for i in range(13)])
     arr = np.array(per_state)
     return {"nrmse_per_state": arr.mean(axis=0), "nrmse_overall": float(arr.mean())}
@@ -49,24 +158,30 @@ METHOD_DESCRIPTION = (
     "scale (absolute mass/k_thrust not separately identifiable from rpm+pose)."
 )
 NOTES = (
-    "mass held fixed as scale anchor; aggregate validation NRMSE is dominated by the "
-    "noisy body-rate channels, while position/quaternion fit is excellent."
+    "mass held fixed as scale anchor; position/quaternion fit is excellent and the "
+    "aggregate validation NRMSE is dominated by the weakly-identifiable yaw rate. The "
+    "OEM fit deliberately trades a little of this chunk-NRMSE for a physically stable "
+    "multi-second free-run (it is the model used in the flight explorer), so the cheaper "
+    "equation-error fit can score lower on this metric while diverging open-loop."
 )
 N_FREE_PARAMS = 7  # Ixx,Iyy,Izz,arm_length,k_thrust,k_torque,lin_drag (mass fixed)
 
 
-def group_rmses(split: dict, theta: np.ndarray, stride: int = 24) -> dict:
+def group_rmses(split: dict, predict, stride: int = 24) -> dict:
     """RMSE of the open-loop validation rollout, grouped by state block.
 
     Groups of the 13-state [x_n,y_e,z_d, u,v,w, q_w..q_z, p,q,r]:
     position 0:3, velocity 3:6, quaternion 6:10 (sign-aligned), rates 10:13.
+
+    ``predict`` is a ``predict(x_seg, u_seg) -> ndarray[n, 13]`` callable; a raw
+    theta vector is also accepted for backward compatibility.
     """
-    _dyn, rk4 = gb.build_casadi_dynamics(split["dt"])
+    predict = _as_predictor(split, predict, stride)
     pos, vel, quat, rate = [], [], [], []
     for x_seg, u_seg in zip(split["x_segs"], split["u_segs"]):
         if len(x_seg) < stride + 2:
             continue
-        pred = _chunk_rollout(rk4, theta, x_seg, u_seg, stride)
+        pred = predict(x_seg, u_seg)
         qp = pred[:, 6:10].copy()
         flip = np.sum(qp * x_seg[:, 6:10], axis=1) < 0
         qp[flip] *= -1.0
@@ -85,13 +200,23 @@ def group_rmses(split: dict, theta: np.ndarray, stride: int = 24) -> dict:
     }
 
 
-def build_row(theta: np.ndarray, val_split: dict, validation_score: float,
+def build_row(predict, val_split: dict, validation_score: float,
               train_elapsed_s: float, train_cpu_s: float, rollout_elapsed_s: float,
-              train_samples: int, stride: int = 24) -> dict:
-    g = group_rmses(val_split, theta, stride=stride)
+              train_samples: int, stride: int = 24, meta: dict | None = None) -> dict:
+    """Assemble one leaderboard row.
+
+    ``predict`` is the method's predictor callable (a raw theta vector is also
+    accepted for backward compatibility). ``meta`` carries the method identity
+    with keys ``name, description, notes, decision_variables``; when omitted the
+    module-level Quad-GreyBox-OEM identity is used (legacy callers).
+    """
+    if meta is None:
+        meta = {"name": METHOD_NAME, "description": METHOD_DESCRIPTION,
+                "notes": NOTES, "decision_variables": N_FREE_PARAMS}
+    g = group_rmses(val_split, predict, stride=stride)
     return {
-        "method": METHOD_NAME,
-        "description": METHOD_DESCRIPTION,
+        "method": meta["name"],
+        "description": meta["description"],
         "implementation_status": "implemented",
         "diverged": False,
         "backend": "casadi-rk4",
@@ -110,7 +235,7 @@ def build_row(theta: np.ndarray, val_split: dict, validation_score: float,
         "rollout_elapsed_s": float(rollout_elapsed_s),
         "total_elapsed_s": float(train_elapsed_s + rollout_elapsed_s),
         "train_loss_final": "",
-        "decision_variables": N_FREE_PARAMS,
+        "decision_variables": int(meta["decision_variables"]),
         "train_samples": int(train_samples),
         "rmse_position_m": g["rmse_position_m"],
         "rmse_velocity_mps": g["rmse_velocity_mps"],
@@ -118,7 +243,7 @@ def build_row(theta: np.ndarray, val_split: dict, validation_score: float,
         "rmse_rates_rad_s": g["rmse_rates_rad_s"],
         "rmse_mocap_position_m": g["rmse_position_m"],
         "rmse_mocap_quaternion": g["rmse_quaternion"],
-        "notes": NOTES,
+        "notes": meta["notes"],
     }
 
 
@@ -145,27 +270,43 @@ def quad_state_segment_to_web(t: np.ndarray, x: np.ndarray, rpm: np.ndarray, nam
     }
 
 
-def write_method_traces(val_split: dict, theta: np.ndarray, path: Path, stride: int = 24,
-                        segment_names: list[str] | None = None) -> None:
-    """Roll the fitted model over each validation segment and write the overlay JSON."""
-    _dyn, rk4 = gb.build_casadi_dynamics(val_split["dt"])
+def _method_trace(method_name: str, predict, val_split: dict, stride: int,
+                  segment_names: list[str] | None) -> dict:
     dt = val_split["dt"]
     segments = []
     for index, (x_seg, u_seg) in enumerate(zip(val_split["x_segs"], val_split["u_segs"])):
         if len(x_seg) < stride + 2:
             continue
-        pred = _chunk_rollout(rk4, theta, x_seg, u_seg, stride)
+        pred = predict(x_seg, u_seg)
         t = np.arange(len(pred)) * dt
         name = segment_names[index] if segment_names and index < len(segment_names) else f"win_{index:03d}"
         segments.append(quad_state_segment_to_web(t, pred, u_seg, name))
-    trace = {
-        "method": METHOD_NAME,
+    return {
+        "method": method_name,
         "model_family": "quadrotor6dof",
         "scenario": DATASET_ID,
         "segments": segments,
     }
+
+
+def write_method_traces(val_split: dict, methods, path: Path, stride: int = 24,
+                        segment_names: list[str] | None = None) -> None:
+    """Write the overlay JSON with one trace per method.
+
+    ``methods`` is a list of ``(method_name, predict)`` pairs; each method's
+    rollout over every validation segment becomes one trace dict. A single
+    ``(name?, theta)`` legacy form is also accepted: if ``methods`` is a raw
+    theta vector it is wrapped as the Quad-GreyBox-OEM method.
+    """
+    if not (isinstance(methods, (list, tuple)) and methods and isinstance(methods[0], (list, tuple))):
+        # legacy: a raw theta vector for the single OEM method
+        theta = methods
+        methods = [(METHOD_NAME, make_predictor(np.asarray(theta, float), None,
+                                                 val_split["dt"], stride=stride))]
+    traces = [_method_trace(name, predict, val_split, stride, segment_names)
+              for name, predict in methods]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"traces": [trace]}, indent=2, sort_keys=True) + "\n")
+    path.write_text(json.dumps({"traces": traces}, indent=2, sort_keys=True) + "\n")
 
 
 def _segment_names(path: Path) -> list[str]:
@@ -174,6 +315,124 @@ def _segment_names(path: Path) -> list[str]:
     names = [str(n) for n in data["segment_names"]]
     # keep only segments load_quad_split keeps (>=10 valid samples), same order
     return [names[s] for s in range(valid.shape[0]) if valid[s].sum() >= 10]
+
+
+def run_comparison(train_path: Path, val_path: Path, mass: float, max_nfev: int,
+                   results_dir: Path) -> list[dict]:
+    """Fit all four methods, write the leaderboard CSV + trace JSON, return rows.
+
+    The Quad-GreyBox-OEM fit path is identical to the original suite so its
+    leaderboard numbers are unchanged.
+    """
+    train = load_quad_split(train_path)
+    val = load_quad_split(val_path)
+    val_names = _segment_names(val_path)
+    dt = train["dt"]
+
+    # --- output-error (OEM) fit: kept byte-for-byte from the original suite ---
+    t0, c0 = time.perf_counter(), time.process_time()
+    oem = fit_quad_greybox(train["x"], train["rpm"], train["dt"],
+                           mass=mass, max_nfev=max_nfev)
+    oem_elapsed_s = time.perf_counter() - t0
+    oem_cpu_s = time.process_time() - c0
+    theta_oem = oem["theta"]
+
+    # --- nominal grey-box: dataclass defaults with the mass anchor, no fit ---
+    theta_nom = gb.config_to_theta(Quad6DOFConfig(mass=mass))
+
+    # --- equation-error only: the OEM seed, clipped, mass anchored, NO OEM refine ---
+    eq0, eqc0 = time.perf_counter(), time.process_time()
+    theta_eq = equation_error_init(train["x"], train["rpm"], train["dt"])
+    theta_eq = np.clip(theta_eq, THETA_BOUNDS_LO, THETA_BOUNDS_HI)
+    theta_eq[MASS_INDEX] = mass
+    eq_elapsed_s = time.perf_counter() - eq0
+    eq_cpu_s = time.process_time() - eqc0
+
+    # --- physics + learned ridge residual on the dynamic derivatives (UDE) ---
+    rid0, ridc0 = time.perf_counter(), time.process_time()
+    resid = fit_ridge_residual(train["x"], train["rpm"], train["dt"], theta_oem)
+    ridge_fit_elapsed_s = time.perf_counter() - rid0
+    ridge_fit_cpu_s = time.process_time() - ridc0
+    ridge_dvars = 7 + resid.weight_count
+
+    methods = [
+        {
+            "name": "Quad-NominalGreyBox",
+            "theta": theta_nom,
+            "residual": None,
+            "decision_variables": 0,
+            "description": (
+                "Quadrotor 6DOF grey-box evaluated at the nominal prior parameters "
+                "(dataclass defaults, mass set to the anchor) with no fitting; a "
+                "baseline showing what identification buys."
+            ),
+            "notes": "no parameters fitted; identical physics model run at the prior, scored open-loop.",
+            "train_elapsed_s": 0.0,
+            "train_cpu_s": 0.0,
+        },
+        {
+            "name": "Quad-EquationError-LS",
+            "theta": theta_eq,
+            "residual": None,
+            "decision_variables": 7,
+            "description": (
+                "Quadrotor 6DOF grey-box from equation-error least squares only "
+                "(force/moment balance on numerically differenced accelerations), "
+                "mass-anchored, with no output-error refinement."
+            ),
+            "notes": "linear-in-derivative fit; cheap one-shot estimate that precedes the OEM refinement.",
+            "train_elapsed_s": eq_elapsed_s,
+            "train_cpu_s": eq_cpu_s,
+        },
+        {
+            "name": METHOD_NAME,  # Quad-GreyBox-OEM
+            "theta": theta_oem,
+            "residual": None,
+            "decision_variables": N_FREE_PARAMS,
+            "description": METHOD_DESCRIPTION,
+            "notes": NOTES,
+            "train_elapsed_s": oem_elapsed_s,
+            "train_cpu_s": oem_cpu_s,
+        },
+        {
+            "name": "Quad-RidgeResidual",
+            "theta": theta_oem,
+            "residual": resid,
+            "decision_variables": ridge_dvars,
+            "description": (
+                "Quadrotor OEM grey-box augmented with a learned linear (ridge) "
+                "residual added to the body-velocity and body-rate derivatives "
+                "(a UDE-style physics+ML hybrid)."
+            ),
+            "notes": "ridge residual learns the systematic equation-error left by the physics model on the dynamic states.",
+            "train_elapsed_s": oem_elapsed_s + ridge_fit_elapsed_s,
+            "train_cpu_s": oem_cpu_s + ridge_fit_cpu_s,
+        },
+    ]
+
+    rows = []
+    trace_methods = []
+    for m in methods:
+        predict = make_predictor(m["theta"], m["residual"], dt)
+        r0 = time.perf_counter()
+        metrics = evaluate(val, predict)
+        rollout_elapsed_s = time.perf_counter() - r0
+        meta = {"name": m["name"], "description": m["description"],
+                "notes": m["notes"], "decision_variables": m["decision_variables"]}
+        row = build_row(predict, val_split=val,
+                        validation_score=metrics["nrmse_overall"],
+                        train_elapsed_s=m["train_elapsed_s"], train_cpu_s=m["train_cpu_s"],
+                        rollout_elapsed_s=rollout_elapsed_s,
+                        train_samples=int(train["x"].shape[0]), meta=meta)
+        rows.append(row)
+        trace_methods.append((m["name"], predict))
+
+    results_dir.mkdir(parents=True, exist_ok=True)
+    write_results(rows, results_dir / f"{DATASET_ID}_method_comparison.csv")
+    write_method_traces(val, trace_methods,
+                        results_dir / f"{DATASET_ID}_method_traces.json",
+                        segment_names=val_names)
+    return rows
 
 
 def main() -> int:
@@ -191,46 +450,18 @@ def main() -> int:
     ap.add_argument("--results-dir", type=Path, default=Path("results"),
                     help="write the leaderboard CSV and prediction traces here")
     args = ap.parse_args()
-    import time
-    train = load_quad_split(args.train)
-    val = load_quad_split(args.validation)
-    t0, c0 = time.perf_counter(), time.process_time()
-    result = fit_quad_greybox(train["x"], train["rpm"], train["dt"],
-                              mass=args.mass, max_nfev=args.max_nfev)
-    train_elapsed_s = time.perf_counter() - t0
-    train_cpu_s = time.process_time() - c0
-    cfg = gb.theta_to_config(result["theta"])
-    r0 = time.perf_counter()
-    metrics = evaluate(val, result["theta"])
-    rollout_elapsed_s = time.perf_counter() - r0
 
-    val_names = _segment_names(args.validation)
-    row = build_row(result["theta"], val_split=val,
-                    validation_score=metrics["nrmse_overall"],
-                    train_elapsed_s=train_elapsed_s, train_cpu_s=train_cpu_s,
-                    rollout_elapsed_s=rollout_elapsed_s,
-                    train_samples=int(train["x"].shape[0]))
-    args.results_dir.mkdir(parents=True, exist_ok=True)
-    write_results([row], args.results_dir / f"{DATASET_ID}_method_comparison.csv")
-    write_method_traces(val, result["theta"],
-                        args.results_dir / f"{DATASET_ID}_method_traces.json",
-                        segment_names=val_names)
+    rows = run_comparison(args.train, args.validation, mass=args.mass,
+                          max_nfev=args.max_nfev, results_dir=args.results_dir)
+
     print(f"wrote {args.results_dir / (DATASET_ID + '_method_comparison.csv')}")
     print(f"wrote {args.results_dir / (DATASET_ID + '_method_traces.json')}")
-    th = dict(zip(gb.THETA_NAMES, result["theta"]))
     print(f"Assumed mass anchor: {args.mass} kg (pass --mass <weighed kg> for absolute scale)")
-    print("Identified quad parameters (k_thrust/k_torque/inertia are conditional on the mass anchor):")
-    for name, value in zip(gb.THETA_NAMES, result["theta"]):
-        tag = "  [assumed anchor]" if name == "mass" else ""
-        print(f"  {name:12s} = {value:.6g}{tag}")
-    print("Scale-invariant identifiable ratios (independent of the mass anchor):")
-    print(f"  k_thrust/mass        = {th['k_thrust']/th['mass']:.6g}")
-    print(f"  arm*k_thrust/Ixx     = {th['arm_length']*th['k_thrust']/th['Ixx']:.6g}")
-    print(f"  arm*k_thrust/Iyy     = {th['arm_length']*th['k_thrust']/th['Iyy']:.6g}")
-    print(f"  k_torque/Izz         = {th['k_torque']/th['Izz']:.6g}")
-    print(f"train nrmse = {result['nrmse']:.4f}")
-    print(f"validation overall nrmse (scale-invariant fit quality) = {metrics['nrmse_overall']:.4f}")
-    print(f"validation per-state nrmse = {np.round(metrics['nrmse_per_state'], 3).tolist()}")
+    print(f"\n{'method':24s} {'val_score':>10s} {'rmse_pos_m':>11s} {'rmse_quat':>10s} {'dvars':>6s}")
+    for row in rows:
+        print(f"{row['method']:24s} {row['validation_score']:10.4f} "
+              f"{row['rmse_position_m']:11.5f} {row['rmse_quaternion']:10.5f} "
+              f"{row['decision_variables']:6d}")
     return 0
 
 
