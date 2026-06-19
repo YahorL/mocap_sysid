@@ -51,12 +51,16 @@ ESC_INSTANCES = (8, 9, 10, 11)
 
 
 def read_bin(bin_path: Path) -> dict:
-    """Read ESC RPM (motor input), IMU gyro, ATT, armed window, and params.
+    """Read ESC RPM (motor input), RCIN (pilot stick command), IMU gyro, ATT,
+    armed window, and params.
 
     Returns:
       esc:   {"t": [n] us, "rpm": [n,4]}  RPM resampled is NOT done here; the four
              instance streams are merged onto the union of ESC timestamps by
              nearest-previous hold so every row has all four motors.
+      rcin:  {"t": [j] us, "pwm": [j,4]}  pilot RC input channels 1..4
+             (roll, pitch, throttle, yaw) in PWM microseconds. This is the
+             *command* used as the input of the quad_mocap_6_12_26_stick dataset.
       gyro:  {"t": [m] us, "pqr": [m,3] rad/s}
       att:   {"t": [k] us, "rpy": [k,3] rad}    (Roll,Pitch,Yaw from EKF)
       armed_window_us: (start_us, end_us)
@@ -68,12 +72,13 @@ def read_bin(bin_path: Path) -> dict:
     esc_t = {i: [] for i in ESC_INSTANCES}
     esc_rpm = {i: [] for i in ESC_INSTANCES}
     g_t, g_pqr, a_t, a_rpy = [], [], [], []
+    rc_t, rc_pwm = [], []
     params: dict[str, float] = {}
     disarm_us = None
     rpm_seen_us: list[int] = []
 
     while True:
-        msg = m.recv_match(type=["ESC", "IMU", "ATT", "PARM", "ARM"], blocking=False)
+        msg = m.recv_match(type=["ESC", "IMU", "ATT", "PARM", "ARM", "RCIN"], blocking=False)
         if msg is None:
             break
         d = msg.to_dict()
@@ -85,6 +90,9 @@ def read_bin(bin_path: Path) -> dict:
                 esc_rpm[inst].append(d["RPM"])
                 if d["RPM"] > 1000:
                     rpm_seen_us.append(d["TimeUS"])
+        elif t == "RCIN":   # pilot sticks: C1 roll, C2 pitch, C3 throttle, C4 yaw
+            rc_t.append(d["TimeUS"])
+            rc_pwm.append((d["C1"], d["C2"], d["C3"], d["C4"]))
         elif t == "IMU" and d.get("I", 0) == 0:   # primary IMU only
             g_t.append(d["TimeUS"]); g_pqr.append((d["GyrX"], d["GyrY"], d["GyrZ"]))
         elif t == "ATT":
@@ -107,6 +115,7 @@ def read_bin(bin_path: Path) -> dict:
     armed_end = float(disarm_us) if disarm_us is not None else float(max(rpm_seen_us))
     return {
         "esc": {"t": base, "rpm": rpm},
+        "rcin": {"t": np.asarray(rc_t, float), "pwm": np.asarray(rc_pwm, float)},
         "gyro": {"t": np.asarray(g_t, float), "pqr": np.asarray(g_pqr, float)},
         "att": {"t": np.asarray(a_t, float), "rpy": np.asarray(a_rpy, float)},
         "armed_window_us": (armed_start, armed_end),

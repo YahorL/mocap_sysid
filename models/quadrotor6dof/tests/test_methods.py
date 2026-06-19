@@ -32,6 +32,7 @@ def test_four_methods_progression(tmp_path):
     # Fitting must help versus the un-fit nominal baseline.
     assert (by_name["Quad-NominalGreyBox"]["validation_score"]
             > by_name["Quad-GreyBox-OEM"]["validation_score"])
+    assert by_name["Quad-GreyBox-OEM"]["input_channel"] == "control_meas"
 
     # The CSV + trace JSON were written.
     assert (tmp_path / "quad_mocap_6_12_26_method_comparison.csv").exists()

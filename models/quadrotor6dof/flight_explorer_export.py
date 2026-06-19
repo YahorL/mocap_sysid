@@ -52,8 +52,25 @@ from .greybox_oem_fit import (
     fit_quad_greybox,
 )
 from .model import Quad6DOFConfig
+from . import stick_greybox as sgb
+from .stick_model import StickQuadConfig
+from .stick_oem_fit import (
+    fit_quad_stick,
+    equation_error_init as stick_equation_error_init,
+    THETA_BOUNDS_HI as STICK_BOUNDS_HI,
+    THETA_BOUNDS_LO as STICK_BOUNDS_LO,
+    MASS_INDEX as STICK_MASS_INDEX,
+)
+from .stick_comparison_suite import (
+    make_stick_predictor,
+    fit_stick_ridge_residual,
+    DATASET_ID as STICK_DATASET_ID,
+)
 
 OUTPUT_DEFAULT = ROOT / "site" / "public" / "data" / "flight_explorer_quad.json"
+STICK_OUTPUT_DEFAULT = ROOT / "site" / "public" / "data" / "flight_explorer_quad_stick.json"
+STICK_CONTROL_LABELS = ["Roll", "Pitch", "Throttle", "Yaw"]   # pilot RCIN command
+STICK_CONTROL_MAX_PWM = 2000
 
 BIN_DEFAULT = Path("QuadData/00000001.BIN")
 BAG_DEFAULT = Path("QuadData/rosbag2_2026_06_12-16_41_31")
@@ -315,9 +332,12 @@ def export(
                 "config": {"gravity": GRAVITY},
             },
             # Per-method parameter vectors (and optional learned residual) sharing
-            # the parameter_names above. The JS picks the spec by method name.
+            # the parameter_names above; "kind": "motor" selects the RPM grey-box
+            # stepper in the browser. The JS picks the spec by method name.
             "methods": {
                 name: {
+                    "kind": "motor",
+                    "parameter_names": list(THETA_NAMES),
                     "parameters": np.round(th, 10).tolist(),
                     "residual": (
                         None
@@ -339,11 +359,155 @@ def export(
     return payload
 
 
+def export_stick(
+    bin_path: Path,
+    bag_dir: Path,
+    output: Path,
+    mass: float = 1.0,
+    max_nfev: int = 120,
+    gap_split_s: float = GAP_SPLIT_S,
+    min_block_s: float = MIN_BLOCK_S,
+    min_tracked_frac: float = MIN_TRACKED_FRAC,
+) -> dict:
+    """Build ``flight_explorer_quad_stick.json``: the same flight blocks as the
+    motor explorer, but the control channel shown / free-run is the pilot RCIN
+    command and every method is the stick control-effectiveness model."""
+    record = convert_logs(bin_path, bag_dir)
+    dt_full = 1.0 / SAMPLE_RATE_HZ
+    x = np.asarray(record["x"], dtype=float)
+    rcin = np.asarray(record["stick_meas"], dtype=float)   # control channel = RCIN
+    valid = np.asarray(record["valid_mask"], dtype=bool)
+
+    windows = build_window_split(valid, x)
+    train_windows = [(s, e) for s, e, split in windows if split == "train"]
+    if not train_windows:
+        raise RuntimeError("no training windows; cannot fit the stick model")
+
+    x_train = np.concatenate([x[s:e] for s, e in train_windows])
+    rcin_train = np.concatenate([rcin[s:e] for s, e in train_windows])
+    fit = fit_quad_stick(x_train, rcin_train, dt_full, mass=mass, max_nfev=max_nfev)
+    theta = fit["theta"]
+    th = dict(zip(sgb.THETA_NAMES, theta))
+    ratios = {
+        "k_thrust/mass": th["k_thrust"] / th["mass"],
+        "k_roll/Ixx": th["k_roll"] / th["Ixx"],
+        "k_pitch/Iyy": th["k_pitch"] / th["Iyy"],
+        "k_yaw/Izz": th["k_yaw"] / th["Izz"],
+    }
+
+    theta_nom = sgb.config_to_theta(StickQuadConfig(mass=mass))
+    theta_eq = np.clip(
+        stick_equation_error_init(x_train, rcin_train, dt_full), STICK_BOUNDS_LO, STICK_BOUNDS_HI
+    )
+    theta_eq[STICK_MASS_INDEX] = mass
+    resid = fit_stick_ridge_residual(x_train, rcin_train, dt_full, theta)
+
+    method_specs = [
+        ("Quad-Stick-NominalGreyBox", theta_nom, None),
+        ("Quad-Stick-EquationError-LS", theta_eq, None),
+        ("Quad-Stick-GreyBox-OEM", theta, None),
+        ("Quad-Stick-RidgeResidual", theta, resid),
+    ]
+
+    predictors = {name: make_stick_predictor(th_, r, dt_full) for name, th_, r in method_specs}
+    window_rows: list[tuple[int, int, str, dict]] = []
+    for s, e, split in windows:
+        scores = {
+            name: round(
+                float(
+                    evaluate(
+                        {"x_segs": [x[s:e]], "u_segs": [rcin[s:e]], "dt": dt_full},
+                        predictors[name],
+                    )["nrmse_overall"]
+                ),
+                4,
+            )
+            for name, _, _ in method_specs
+        }
+        window_rows.append((s, e, split, scores))
+
+    n_val = sum(1 for _, _, split in windows if split == "validation")
+    print(
+        f"flight samples: {len(x)} | windows: {len(windows)} "
+        f"(train {len(train_windows)}, validation {n_val}) | "
+        f"train nrmse {fit['nrmse']:.4f}",
+        flush=True,
+    )
+
+    stride = max(1, int(round(DISPLAY_DT_S / dt_full)))
+    time_full = np.asarray(record["time_s"], dtype=float)
+    euler = np.asarray(record["euler"], dtype=float)
+
+    blocks = tracking_blocks(valid, dt_full, gap_split_s, min_block_s, min_tracked_frac)
+    blocks = [
+        (b0, b1)
+        for b0, b1 in blocks
+        if any(b0 <= s and e <= b1 for s, e, *_ in window_rows)
+    ]
+    if not blocks:
+        raise RuntimeError("no tracking blocks with usable windows")
+    # build_block_flight stores its `rpm` argument as the block's control channel
+    # ("stick_full"); for this dataset that channel is the RCIN command.
+    flights = [
+        build_block_flight(
+            i, b0, b1,
+            x=x, rpm=rcin, tracked=valid, time_full=time_full, euler=euler,
+            dt_full=dt_full, stride=stride, window_rows=window_rows,
+        )
+        for i, (b0, b1) in enumerate(blocks)
+    ]
+    durs = [round((b1 - b0) * dt_full, 1) for b0, b1 in blocks]
+    print(f"tracking blocks: {len(flights)} (durations s: {durs})", flush=True)
+
+    payload = {
+        "dataset": STICK_DATASET_ID,
+        "dynamics_type": "quadrotor6dof",
+        "control_labels": list(STICK_CONTROL_LABELS),
+        "control_signed": [True, True, False, True],   # roll/pitch/yaw bipolar, throttle unipolar
+        "control_max_rpm": STICK_CONTROL_MAX_PWM,
+        "methods": [name for name, _, _ in method_specs],
+        "models": {
+            "greybox": {
+                "parameter_names": list(sgb.THETA_NAMES),
+                "parameters": np.round(theta, 10).tolist(),
+                "ratios": {k: float(v) for k, v in ratios.items()},
+                "config": {"gravity": GRAVITY},
+            },
+            # Every method is the stick control-effectiveness model ("kind": "stick"),
+            # with its own parameter_names; the JS runs makeQuadStickStepper on the
+            # control channel (the RCIN command stored in stick_full).
+            "methods": {
+                name: {
+                    "kind": "stick",
+                    "parameter_names": list(sgb.THETA_NAMES),
+                    "parameters": np.round(th_, 10).tolist(),
+                    "residual": (
+                        None
+                        if r is None
+                        else {"W": r.W.tolist(), "mu": r.mu.tolist(), "sd": r.sd.tolist()}
+                    ),
+                }
+                for name, th_, r in method_specs
+            },
+        },
+        "flights": flights,
+    }
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    import json
+
+    output.write_text(json.dumps(payload, indent=2))
+    print(f"wrote {output} ({output.stat().st_size / 1e6:.1f} MB)")
+    return payload
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--variant", choices=["motor", "stick"], default="motor",
+                        help="motor (RPM input) or stick (pilot RCIN command input)")
     parser.add_argument("--bin", type=Path, default=BIN_DEFAULT)
     parser.add_argument("--bag", type=Path, default=BAG_DEFAULT)
-    parser.add_argument("--output", type=Path, default=OUTPUT_DEFAULT)
+    parser.add_argument("--output", type=Path, default=None)
     parser.add_argument(
         "--mass",
         type=float,
@@ -358,10 +522,12 @@ def main() -> int:
     parser.add_argument("--min-tracked-frac", type=float, default=MIN_TRACKED_FRAC,
                         help="drop tracking blocks less tracked than this fraction")
     args = parser.parse_args()
-    export(
+    exporter = export_stick if args.variant == "stick" else export
+    output = args.output or (STICK_OUTPUT_DEFAULT if args.variant == "stick" else OUTPUT_DEFAULT)
+    exporter(
         bin_path=args.bin,
         bag_dir=args.bag,
-        output=args.output,
+        output=output,
         mass=args.mass,
         max_nfev=args.max_nfev,
         gap_split_s=args.gap_split_s,

@@ -22,7 +22,7 @@ def test_export_quad_flight_explorer(tmp_path):
     # each method carries its own parameter vector; the residual hybrid also a W/mu/sd
     mm = d["models"]["methods"]
     assert set(mm) == set(d["methods"])
-    assert all(len(mm[m]["parameters"]) == 11 for m in mm)
+    assert all(len(mm[m]["parameters"]) == 11 and mm[m]["kind"] == "motor" for m in mm)
     assert mm["Quad-GreyBox-OEM"]["parameters"] == d["models"]["greybox"]["parameters"]
     assert mm["Quad-RidgeResidual"]["residual"] is not None
     assert mm["Quad-NominalGreyBox"]["residual"] is None

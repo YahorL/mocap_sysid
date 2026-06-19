@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 
 from .convert import (
-    DATASET_ID, SAMPLE_RATE_HZ, STATE_NAMES, CONTROL_NAMES,
-    MOCAP_NAMES, POSE_NAMES, EULER_NAMES, convert_logs,
+    DATASET_ID, STICK_DATASET_ID, SAMPLE_RATE_HZ, STATE_NAMES, CONTROL_NAMES,
+    STICK_NAMES, MOCAP_NAMES, POSE_NAMES, EULER_NAMES, convert_logs,
 )
 
 DATA_DIR = Path("data")
@@ -38,7 +38,17 @@ def _valid_windows(valid: np.ndarray, win: int) -> list[tuple[int, int]]:
     return out
 
 
-def build_splits(record: dict, window_s: float = 2.0, val_fraction: float = 0.3) -> dict:
+def build_splits(record: dict, window_s: float = 2.0, val_fraction: float = 0.3,
+                 control_key: str = "control_meas", control_names=CONTROL_NAMES,
+                 dataset_id: str = DATASET_ID) -> dict:
+    """Pack the flight into train/validation NPZ splits.
+
+    ``control_key`` selects which record channel becomes the canonical
+    ``control_meas`` input: ``"control_meas"`` (motor RPM) for the motor dataset,
+    ``"stick_meas"`` (pilot RCIN command) for the ``quad_mocap_6_12_26_stick``
+    dataset. The window indices/splits are computed from the state and so are
+    IDENTICAL across both datasets.
+    """
     win = int(round(window_s * SAMPLE_RATE_HZ))
     x = record["x"]
     valid = record["valid_mask"]
@@ -57,11 +67,13 @@ def build_splits(record: dict, window_s: float = 2.0, val_fraction: float = 0.3)
 
     out = {}
     for split_name, idxs in split_idx.items():
-        out[split_name] = _pack(record, idxs, win, split_name)
+        out[split_name] = _pack(record, idxs, win, split_name, control_key,
+                                control_names, dataset_id)
     return out
 
 
-def _pack(record: dict, idxs: list[tuple[int, int]], win: int, split_name: str) -> dict:
+def _pack(record: dict, idxs: list[tuple[int, int]], win: int, split_name: str,
+          control_key: str, control_names, dataset_id: str) -> dict:
     ns = len(idxs)
     def stack(key, width):
         arr = np.zeros((ns, win, width))
@@ -82,22 +94,29 @@ def _pack(record: dict, idxs: list[tuple[int, int]], win: int, split_name: str) 
         "direct_state_meas": stack("x", 13),
         "mocap_meas": stack("mocap", 7),
         "pose_meas": stack("pose", 7),
-        "control_meas": stack("control_meas", 4),
+        "control_meas": stack(control_key, 4),
         "euler_meas": stack("euler", 3),
         "segment_names": np.asarray(names if names else [""], dtype=str),
         "state_names": np.asarray(STATE_NAMES),
         "direct_state_names": np.asarray(STATE_NAMES),
-        "control_names": np.asarray(CONTROL_NAMES),
+        "control_names": np.asarray(control_names),
         "mocap_names": np.asarray(MOCAP_NAMES),
         "pose_names": np.asarray(POSE_NAMES),
         "euler_names": np.asarray(EULER_NAMES),
         "system_dof": np.array(6),
         "truth_available": np.array(False),
-        "dataset_id": np.asarray(DATASET_ID),
+        "dataset_id": np.asarray(dataset_id),
         "split_name": np.asarray(split_name),
         "sample_period_s": np.array(1.0 / SAMPLE_RATE_HZ),
         "format_version": np.asarray("sysid.timeseries.ragged.v1"),
     }
+
+
+# (dataset_id, control_key, control_names) for the datasets built from this flight.
+DATASET_VARIANTS = [
+    (DATASET_ID, "control_meas", CONTROL_NAMES),          # motor RPM input
+    (STICK_DATASET_ID, "stick_meas", STICK_NAMES),        # pilot control command input
+]
 
 
 def main() -> int:
@@ -107,13 +126,15 @@ def main() -> int:
     ap.add_argument("--bag", type=Path, default=Path("QuadData/rosbag2_2026_06_12-16_41_31"))
     ap.add_argument("--output", type=Path, default=DATA_DIR)
     args = ap.parse_args()
-    record = convert_logs(args.bin, args.bag)
-    splits = build_splits(record)
+    record = convert_logs(args.bin, args.bag)   # one conversion feeds both datasets
     args.output.mkdir(parents=True, exist_ok=True)
-    for split_name, payload in splits.items():
-        path = args.output / f"{DATASET_ID}_{split_name}.npz"
-        np.savez_compressed(path, **payload)
-        print(f"wrote {path}: {payload['control_meas'].shape[0]} segments")
+    for dataset_id, control_key, control_names in DATASET_VARIANTS:
+        splits = build_splits(record, control_key=control_key,
+                              control_names=control_names, dataset_id=dataset_id)
+        for split_name, payload in splits.items():
+            path = args.output / f"{dataset_id}_{split_name}.npz"
+            np.savez_compressed(path, **payload)
+            print(f"wrote {path}: {payload['control_meas'].shape[0]} segments")
     print(f"align offset={float(record['align_offset_s']):.3f}s quality={float(record['align_quality']):.3f}")
     return 0
 

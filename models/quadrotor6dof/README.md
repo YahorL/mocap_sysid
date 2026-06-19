@@ -119,17 +119,62 @@ it is accurate over the horizon where an open-loop quad model *can* be accurate.
 All identified parameters are positive, finite, and physically plausible for a
 ~1 kg quad (inertias ~0.010–0.034 kg·m², arm ~0.14 m), interior to their bounds.
 
+## Companion dataset: `quad_mocap_6_12_26_stick` (control-input)
+
+The **same flight is also published as a separate dataset whose system input is
+the pilot's control command (`RCIN`)** — roll/pitch/throttle/yaw, PWM µs — instead
+of the realized motor RPM, asking whether the command *upstream* of the flight
+controller explains the motion as well as the actuation downstream of it. It
+carries the identical 13-state and the identical train/validation windows; only
+the input channel differs. The flight was flown in **ACRO** (manual rate +
+throttle), so the sticks are roughly rate/thrust demands.
+
+- **Model** (`stick_model.py` / `stick_greybox.py`): the X-frame `k_thrust*rpm^2`
+  allocation is replaced by a **linear control-effectiveness front-end** on the
+  normalized sticks — `thrust = k_thrust*throttle`, `M_{x,y,z} = k_{roll,pitch,yaw}
+  * stick + trim`. The rigid body (Newton-Euler, quaternion kinematics, RK4) is
+  byte-identical to the motor model. Parameters (12):
+  `(mass, Ixx, Iyy, Izz, k_thrust, k_roll, k_pitch, k_yaw, lin_drag, tau_bx, tau_by,
+  tau_bz)`, mass held as the scale anchor exactly as the motor model.
+- **Methods** (`stick_comparison_suite.py`): the same four-method progression as
+  the motor dataset, all driven by the control command — `Quad-Stick-NominalGreyBox`
+  (no fit), `Quad-Stick-EquationError-LS`, `Quad-Stick-GreyBox-OEM` (equation-error
+  init → 1 s-horizon output-error fit), `Quad-Stick-RidgeResidual` (OEM + a learned
+  ridge residual on stick features). Its own leaderboard, 3D trajectory overlays,
+  and flight-explorer free-run (control channels shown as Roll/Pitch/Throttle/Yaw).
+
+**Finding — good predictor, non-physical parameters.** Because the Acro sticks
+track the motion tightly, the command predicts the held-out flight *on par with
+the motor RPM*: comparable validation chunk-NRMSE and a free-run that is
+near-identical short-horizon (median horizontal error ~0.23 m at 0.5 s, ~0.75 m
+at 1 s for both inputs; both diverge by ~2 s as the open-loop attitude
+instability dominates). The catch is **identifiability, not accuracy**: the static
+stick→force/moment map silently absorbs the closed-loop rate controller that sits
+between stick and moment, so the fitted "inertias" are effective fitting
+constants, not airframe physics — `Izz` comes out ~0.26 kg·m² (≈8× the physical
+~0.034 of the motor fit), `Iyy` ~0.0026 (≈4× too small). The lesson: from a
+pose-only output, a flexible enough input→force map reproduces the trajectory
+regardless of whether the input is the physical actuation or the upstream command,
+but only the physical-input (RPM) model recovers physically meaningful parameters.
+
 ## Reproduce
 
 From the repository root, with the project venv:
 
 ```bash
+# motor-RPM dataset (quad_mocap_6_12_26)
 .venv/bin/python -m models.quadrotor6dof.comparison_suite
+# control-input dataset (quad_mocap_6_12_26_stick)
+.venv/bin/python -m models.quadrotor6dof.stick_comparison_suite
 ```
 
-The dataset is self-contained in `data/quad_mocap_6_12_26_{train,validation}.npz`
-(no ROS or raw logs needed). To anchor absolute coefficients to a weighed mass,
-pass it explicitly, e.g. `--mass 0.92`.
+Each dataset is self-contained in its `data/<id>_{train,validation}.npz` (no ROS or
+raw logs needed); both are rebuilt together from the raw logs by
+`python -m dataset_tools.quad_mocap_6_12_26.segment` (one conversion, four NPZs).
+The flight-explorer payloads are rebuilt with
+`python -m models.quadrotor6dof.flight_explorer_export --variant {motor,stick}`.
+To anchor absolute coefficients to a weighed mass, pass it explicitly, e.g.
+`--mass 0.92`.
 
 ## Identifiability
 

@@ -1,0 +1,29 @@
+{
+  "id": "quad_mocap_6_12_26_stick",
+  "title": "Quadrotor motion-capture 6DOF dataset (pilot control input), 2026-06-12",
+  "status": "provisional",
+  "model_family": "quadrotor6dof",
+  "source_type": "real_mocap",
+  "observation_type": "mocap_position_attitude",
+  "sample_rate_hz": 240,
+  "collection_date": "2026-06-12",
+  "airframe": "quadrotor (ArduPilot X-frame)",
+  "inputs": ["rcin_roll", "rcin_pitch", "rcin_thr", "rcin_yaw"],
+  "input_units": "pwm_us",
+  "outputs": ["position_enu", "quaternion_wxyz"],
+  "temporary_source": {
+    "url": "https://example.invalid/quad_mocap_6_12_26-pending-upload",
+    "provider": "local_capture",
+    "accessed_utc": "2026-06-16",
+    "sha256": null,
+    "bytes": null,
+    "provided_by": "local QuadData logs; raw deleted after conversion, pending durable upload"
+  },
+  "canonical_archive": null,
+  "local_data_dir": "data",
+  "local_data_files": {
+    "train": "data/quad_mocap_6_12_26_stick_train.npz",
+    "validation": "data/quad_mocap_6_12_26_stick_validation.npz"
+  },
+  "notes": "Same flight as quad_mocap_6_12_26 but the system INPUT is the pilot control command (RCIN channels 1-4: roll/pitch/throttle/yaw, PWM us) rather than the realized motor RPM. Identical 13-state and identical train/validation windows; only the input channel differs. Identified with the stick control-effectiveness model (models/quadrotor6dof/stick_*.py). Flown in ACRO (manual rate + throttle)."
+}

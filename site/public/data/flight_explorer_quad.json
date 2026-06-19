@@ -60,6 +60,20 @@
     },
     "methods": {
       "Quad-NominalGreyBox": {
+        "kind": "motor",
+        "parameter_names": [
+          "mass",
+          "Ixx",
+          "Iyy",
+          "Izz",
+          "arm_length",
+          "k_thrust",
+          "k_torque",
+          "lin_drag",
+          "tau_bx",
+          "tau_by",
+          "tau_bz"
+        ],
         "parameters": [
           1.0,
           0.011,
@@ -76,6 +90,20 @@
         "residual": null
       },
       "Quad-EquationError-LS": {
+        "kind": "motor",
+        "parameter_names": [
+          "mass",
+          "Ixx",
+          "Iyy",
+          "Izz",
+          "arm_length",
+          "k_thrust",
+          "k_torque",
+          "lin_drag",
+          "tau_bx",
+          "tau_by",
+          "tau_bz"
+        ],
         "parameters": [
           1.0,
           0.011,
@@ -92,6 +120,20 @@
         "residual": null
       },
       "Quad-GreyBox-OEM": {
+        "kind": "motor",
+        "parameter_names": [
+          "mass",
+          "Ixx",
+          "Iyy",
+          "Izz",
+          "arm_length",
+          "k_thrust",
+          "k_torque",
+          "lin_drag",
+          "tau_bx",
+          "tau_by",
+          "tau_bz"
+        ],
         "parameters": [
           1.0,
           0.0108305947,
@@ -108,6 +150,20 @@
         "residual": null
       },
       "Quad-RidgeResidual": {
+        "kind": "motor",
+        "parameter_names": [
+          "mass",
+          "Ixx",
+          "Iyy",
+          "Izz",
+          "arm_length",
+          "k_thrust",
+          "k_torque",
+          "lin_drag",
+          "tau_bx",
+          "tau_by",
+          "tau_bz"
+        ],
         "parameters": [
           1.0,
           0.0108305947,

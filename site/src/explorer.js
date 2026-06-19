@@ -8,16 +8,17 @@
 // bare airframe alone cannot represent stabilized flight. Computing rollouts
 // client-side avoids exporting a trace per (segment, method) pair.
 
-import { makeQuadGreyboxStepper } from "./quad_dynamics.js";
+import { makeQuadGreyboxStepper, makeQuadStickStepper } from "./quad_dynamics.js";
 
 const DATA_URLS = {
   "sportcub_mocap_5_22_26": "./public/data/flight_explorer.json",
   "sportcub_mocap_4_17_26": "./public/data/flight_explorer_4_17.json",
   "quad_mocap_6_12_26": "./public/data/flight_explorer_quad.json",
+  "quad_mocap_6_12_26_stick": "./public/data/flight_explorer_quad_stick.json",
 };
 const DEFAULT_DATASET = "sportcub_mocap_5_22_26";
 const LABEL_COLORS = { ground: "#8d6e63", ground_effect: "#26a69a", stabilized: "#5c7cfa", manual: "#f08c00" };
-const METHOD_COLORS = { "6DOF-NominalGreyBox": "#d62728", "6DOF-LinearSS": "#2ca02c", "6DOF-RidgeResidual": "#9467bd", "6DOF-GreyBoxOEM": "#e8a838", "6DOF-EquationError-LS": "#17becf", "6DOF-SINDy": "#e377c2", "6DOF-Koopman-EDMD": "#bcbd22", "6DOF-Symbolic-Stepwise": "#8c564b", "6DOF-Subspace-Hankel": "#1f77b4", "6DOF-GP-RBF": "#f7b6d2", "Quad-NominalGreyBox": "#9ca3af", "Quad-EquationError-LS": "#f59e0b", "Quad-GreyBox-OEM": "#22d3ee", "Quad-RidgeResidual": "#a855f7" };
+const METHOD_COLORS = { "6DOF-NominalGreyBox": "#d62728", "6DOF-LinearSS": "#2ca02c", "6DOF-RidgeResidual": "#9467bd", "6DOF-GreyBoxOEM": "#e8a838", "6DOF-EquationError-LS": "#17becf", "6DOF-SINDy": "#e377c2", "6DOF-Koopman-EDMD": "#bcbd22", "6DOF-Symbolic-Stepwise": "#8c564b", "6DOF-Subspace-Hankel": "#1f77b4", "6DOF-GP-RBF": "#f7b6d2", "Quad-NominalGreyBox": "#9ca3af", "Quad-EquationError-LS": "#f59e0b", "Quad-GreyBox-OEM": "#22d3ee", "Quad-RidgeResidual": "#a855f7", "Quad-Stick-NominalGreyBox": "#9ca3af", "Quad-Stick-EquationError-LS": "#f59e0b", "Quad-Stick-GreyBox-OEM": "#34d399", "Quad-Stick-RidgeResidual": "#a855f7" };
 const MIN_SPEED = 2.5;
 const MAX_SPEED = 12.0;
 
@@ -554,9 +555,18 @@ function rolloutFrom(flight, models, method, timeS) {
     // for Quad-RidgeResidual, a learned residual); they share the OEM
     // greybox.parameter_names/config. Unknown methods fall back to the OEM block.
     const spec = (models.methods && models.methods[method]) || { parameters: models.greybox.parameters, residual: null };
-    const gbx = { parameter_names: models.greybox.parameter_names, parameters: spec.parameters, config: models.greybox.config };
-    const stepper = makeQuadGreyboxStepper(gbx, dt, spec.residual || null);
-    const rpms = flight.stick_full;                 // [m1,m2,m3,m4] RPM
+    // flight.stick_full holds the dataset's control channel (motor RPM for the
+    // motor scenario, the pilot RCIN command for the stick scenario). The model
+    // is selected per method: "stick" -> control-effectiveness stepper, otherwise
+    // the motor grey-box (+ optional learned residual). Each carries its own
+    // parameter_names so the right theta packing is used.
+    const isStick = spec.kind === "stick";
+    const paramNames = spec.parameter_names || models.greybox.parameter_names;
+    const gbx = { parameter_names: paramNames, parameters: spec.parameters, config: models.greybox.config };
+    const stepper = isStick
+      ? makeQuadStickStepper(gbx, dt, spec.residual || null)
+      : makeQuadGreyboxStepper(gbx, dt, spec.residual || null);
+    const rpms = flight.stick_full;                 // control channel (RPM or RCIN)
     const tracked = flight.tracked_full || rpms.map(() => 1);
     const stride = Math.max(1, Math.round(0.1 / dt));
     let x = estimateInitialState(flight, timeS);
@@ -743,13 +753,23 @@ function renderModelInspector() {
   if (!grid || !ex.data) return;
   if (ex.data.dynamics_type === "quadrotor6dof") {
     const gb = ex.data.models.greybox;
+    // The stick (control-input) dataset feeds its own grey-box into this panel;
+    // detect it by the control-effectiveness gains in the parameter names.
+    const isStick = gb.parameter_names.includes("k_roll");
     const rows = gb.parameter_names.map((n, i) => `<tr><td>${n}${n === "mass" ? " (anchor)" : ""}</td><td>${Number(gb.parameters[i]).toPrecision(4)}</td></tr>`).join("");
     const ratios = gb.ratios ? Object.entries(gb.ratios).map(([k, v]) => `<tr><td>${k}</td><td>${Number(v).toPrecision(4)}</td></tr>`).join("") : "";
-    grid.innerHTML = `<div class="model-detail"><h3>Quad grey-box (Quad-GreyBox-OEM)</h3>
-      <p class="model-note">mass is an assumed scale anchor; k_thrust/inertia/k_torque are conditional on it. The ratios below are identified from data.</p>
+    const title = isStick ? "Quad stick-input grey-box (Quad-Stick-GreyBox-OEM)" : "Quad grey-box (Quad-GreyBox-OEM)";
+    const anchorNote = isStick
+      ? "input is the pilot control command (RCIN: roll/pitch/throttle/yaw). mass is an assumed scale anchor; the stick gains and inertias are conditional on it. The ratios below are identified from data."
+      : "mass is an assumed scale anchor; k_thrust/inertia/k_torque are conditional on it. The ratios below are identified from data.";
+    const freeRunNote = isStick
+      ? "<b>Reading the free-run prediction:</b> the input here is the pilot's <i>command</i>, not the realized motor RPM. Flown in ACRO the command tracks the motion tightly, so the short-horizon free-run is on par with the motor-RPM model, then drifts by ~2&nbsp;s (a quadrotor is <i>open-loop unstable</i> in attitude). The catch is identifiability: the static stick&rarr;moment map absorbs the closed-loop rate controller, so the fitted inertias are effective constants (e.g. Izz ~8&times; physical), not airframe physics."
+      : "<b>Reading the free-run prediction:</b> a quadrotor is <i>open-loop unstable</i> in attitude &mdash; with no flight-controller feedback, any small torque error integrates into a growing attitude (and hence position) error. The prediction therefore tracks well for ~1&nbsp;s (median horizontal error ~0.7&nbsp;m) and then drifts off as the unmodeled high-rate stabilization is absent. This is expected physics, not a fit error: the model is accurate short-horizon (pose NRMSE ~0.01) but cannot be free-run for many seconds the way the aerodynamically-stable fixed-wing can.";
+    grid.innerHTML = `<div class="model-detail"><h3>${title}</h3>
+      <p class="model-note">${anchorNote}</p>
       <table class="model-table"><tbody>${rows}</tbody></table>
       ${ratios ? `<p class="model-note">Scale-invariant ratios</p><table class="model-table"><tbody>${ratios}</tbody></table>` : ""}
-      <p class="model-note"><b>Reading the free-run prediction:</b> a quadrotor is <i>open-loop unstable</i> in attitude &mdash; with no flight-controller feedback, any small torque error integrates into a growing attitude (and hence position) error. The prediction therefore tracks well for ~1&nbsp;s (median horizontal error ~0.7&nbsp;m) and then drifts off as the unmodeled high-rate stabilization is absent. This is expected physics, not a fit error: the model is accurate short-horizon (pose NRMSE ~0.01) but cannot be free-run for many seconds the way the aerodynamically-stable fixed-wing can.</p></div>`;
+      <p class="model-note">${freeRunNote}</p></div>`;
     return;
   }
   const m = ex.data.models;
@@ -989,7 +1009,7 @@ function renderAll() {
   }
 }
 
-const METHOD_COLORS_HEX = { "6DOF-NominalGreyBox": 0xd62728, "6DOF-LinearSS": 0x2ca02c, "6DOF-RidgeResidual": 0x9467bd, "6DOF-GreyBoxOEM": 0xe8a838, "6DOF-EquationError-LS": 0x17becf, "6DOF-SINDy": 0xe377c2, "6DOF-Koopman-EDMD": 0xbcbd22, "6DOF-Symbolic-Stepwise": 0x8c564b, "6DOF-Subspace-Hankel": 0x1f77b4, "6DOF-GP-RBF": 0xf7b6d2, "Quad-NominalGreyBox": 0x9ca3af, "Quad-EquationError-LS": 0xf59e0b, "Quad-GreyBox-OEM": 0x22d3ee, "Quad-RidgeResidual": 0xa855f7 };
+const METHOD_COLORS_HEX = { "6DOF-NominalGreyBox": 0xd62728, "6DOF-LinearSS": 0x2ca02c, "6DOF-RidgeResidual": 0x9467bd, "6DOF-GreyBoxOEM": 0xe8a838, "6DOF-EquationError-LS": 0x17becf, "6DOF-SINDy": 0xe377c2, "6DOF-Koopman-EDMD": 0xbcbd22, "6DOF-Symbolic-Stepwise": 0x8c564b, "6DOF-Subspace-Hankel": 0x1f77b4, "6DOF-GP-RBF": 0xf7b6d2, "Quad-NominalGreyBox": 0x9ca3af, "Quad-EquationError-LS": 0xf59e0b, "Quad-GreyBox-OEM": 0x22d3ee, "Quad-RidgeResidual": 0xa855f7, "Quad-Stick-NominalGreyBox": 0x9ca3af, "Quad-Stick-EquationError-LS": 0xf59e0b, "Quad-Stick-GreyBox-OEM": 0x34d399, "Quad-Stick-RidgeResidual": 0xa855f7 };
 
 function publishOverlay(timeS) {
   // Publish the segmentation-colored full-flight track and the free-run

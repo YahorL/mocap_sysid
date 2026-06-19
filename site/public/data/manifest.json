@@ -66,7 +66,7 @@
         "validation": "data/quad_mocap_6_12_26_validation.npz"
       },
       "model_family": "quadrotor6dof",
-      "notes": "Motor inputs are ESC RPM (motors 1-4 on RCOU C9-C12). Mocap pose from Qualisys (/drone1/odom); velocities derived by differentiation. Clock alignment by gyro/mocap-rate cross-correlation.",
+      "notes": "Motor inputs are ESC RPM (motors 1-4 on RCOU C9-C12). Mocap pose from Qualisys (/drone1/odom); velocities derived by differentiation. Clock alignment by gyro/mocap-rate cross-correlation. The same flight with the pilot control command (RCIN) as the input is a separate dataset, quad_mocap_6_12_26_stick. Flown in ACRO (manual rate + throttle).",
       "observation_type": "mocap_position_attitude",
       "outputs": [
         "position_enu",
@@ -84,6 +84,43 @@
         "url": "https://example.invalid/quad_mocap_6_12_26-pending-upload"
       },
       "title": "Quadrotor motion-capture 6DOF dataset, 2026-06-12"
+    },
+    {
+      "airframe": "quadrotor (ArduPilot X-frame)",
+      "canonical_archive": null,
+      "collection_date": "2026-06-12",
+      "id": "quad_mocap_6_12_26_stick",
+      "input_units": "pwm_us",
+      "inputs": [
+        "rcin_roll",
+        "rcin_pitch",
+        "rcin_thr",
+        "rcin_yaw"
+      ],
+      "local_data_dir": "data",
+      "local_data_files": {
+        "train": "data/quad_mocap_6_12_26_stick_train.npz",
+        "validation": "data/quad_mocap_6_12_26_stick_validation.npz"
+      },
+      "model_family": "quadrotor6dof",
+      "notes": "Same flight as quad_mocap_6_12_26 but the system INPUT is the pilot control command (RCIN channels 1-4: roll/pitch/throttle/yaw, PWM us) rather than the realized motor RPM. Identical 13-state and identical train/validation windows; only the input channel differs. Identified with the stick control-effectiveness model (models/quadrotor6dof/stick_*.py). Flown in ACRO (manual rate + throttle).",
+      "observation_type": "mocap_position_attitude",
+      "outputs": [
+        "position_enu",
+        "quaternion_wxyz"
+      ],
+      "sample_rate_hz": 240,
+      "source_type": "real_mocap",
+      "status": "provisional",
+      "temporary_source": {
+        "accessed_utc": "2026-06-16",
+        "bytes": null,
+        "provided_by": "local QuadData logs; raw deleted after conversion, pending durable upload",
+        "provider": "local_capture",
+        "sha256": null,
+        "url": "https://example.invalid/quad_mocap_6_12_26-pending-upload"
+      },
+      "title": "Quadrotor motion-capture 6DOF dataset (pilot control input), 2026-06-12"
     },
     {
       "airframe": "HobbyZone Sport Cub S 2",
@@ -174,8 +211,8 @@
     "method_traces": "method_traces.json",
     "playback": "playback.json"
   },
-  "generated_at": "2026-06-18T22:46:25.325219+00:00",
-  "git_sha": "1c9b4cc063b6c9c6417d01551209790282622918",
+  "generated_at": "2026-06-19T23:39:51.531281+00:00",
+  "git_sha": "bf97746074195ae1720441285d02c515d1cf1597",
   "method_registry": [
     {
       "description": "Built-in 6DOF baseline dispatched by models/aircraft6dof/comparison_suite.py.",
@@ -593,6 +630,14 @@
       "model_family": "quadrotor6dof",
       "source_type": "real_mocap",
       "title": "Quadrotor motion-capture 6DOF dataset, 2026-06-12"
+    },
+    {
+      "dataset_status": "provisional",
+      "id": "quad_mocap_6_12_26_stick",
+      "method_result_count": 4,
+      "model_family": "quadrotor6dof",
+      "source_type": "real_mocap",
+      "title": "Quadrotor motion-capture 6DOF dataset (pilot control input), 2026-06-12"
     },
     {
       "dataset_status": "provisional",

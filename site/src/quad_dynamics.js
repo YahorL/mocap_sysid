@@ -89,6 +89,101 @@ export function quadRhs(x, rpm, p, residual = null) {
   return out;
 }
 
+// --- Stick-input model (RCIN command instead of motor RPM) --------------------
+// Mirrors models/quadrotor6dof/stick_greybox.build_casadi_dynamics: the four raw
+// RCIN PWM channels (roll, pitch, throttle, yaw) are normalized and mapped by a
+// linear control-effectiveness front-end to total thrust + body moments; the rest
+// of the rigid body (rotation, gravity, drag, Coriolis, quaternion kinematics) is
+// identical to quadRhs. p = {mass,Ixx,Iyy,Izz,k_thrust,k_roll,k_pitch,k_yaw,
+//   lin_drag,tau_bx,tau_by,tau_bz,gravity}.
+const STICK_CENTER = [1500.0, 1500.0, 1000.0, 1500.0];
+const STICK_SCALE = [500.0, 500.0, 1000.0, 500.0];
+
+// Learned ridge-residual correction for the stick model, mirroring
+// stick_comparison_suite._stick_features / StickRidgeResidual.predict: features =
+// [normalized sticks (4), body vel (3), body rates (3)] standardized by (f-mu)/sd,
+// prepended with a bias 1, then matmul with W (11x6) -> 6-vector [vdot(3), wdot(3)].
+export function quadStickResidualCorrection(x, pwm, residual) {
+  const f = [
+    (pwm[0] - STICK_CENTER[0]) / STICK_SCALE[0],
+    (pwm[1] - STICK_CENTER[1]) / STICK_SCALE[1],
+    (pwm[2] - STICK_CENTER[2]) / STICK_SCALE[2],
+    (pwm[3] - STICK_CENTER[3]) / STICK_SCALE[3],
+    x[3], x[4], x[5], x[10], x[11], x[12],
+  ];
+  const zb = [1];
+  for (let i = 0; i < 10; i++) zb.push((f[i] - residual.mu[i]) / residual.sd[i]);
+  const corr = new Array(6).fill(0);
+  for (let r = 0; r < zb.length; r++) {
+    const row = residual.W[r];
+    for (let c = 0; c < 6; c++) corr[c] += zb[r] * row[c];
+  }
+  return corr;
+}
+
+export function quadStickRhs(x, pwm, p, residual = null) {
+  const vel = [x[3], x[4], x[5]];
+  const quat = normQuat([x[6], x[7], x[8], x[9]]);
+  const rates = [x[10], x[11], x[12]];
+  const ur = (pwm[0] - STICK_CENTER[0]) / STICK_SCALE[0];
+  const up = (pwm[1] - STICK_CENTER[1]) / STICK_SCALE[1];
+  const ut = (pwm[2] - STICK_CENTER[2]) / STICK_SCALE[2];
+  const uy = (pwm[3] - STICK_CENTER[3]) / STICK_SCALE[3];
+  const Ftot = p.k_thrust * ut;
+  const Mx = p.k_roll * ur + (p.tau_bx || 0);
+  const My = p.k_pitch * up + (p.tau_by || 0);
+  const Mz = p.k_yaw * uy + (p.tau_bz || 0);
+  const rot = rotationBodyToInertial(quat);
+  const posDot = matVec(rot, vel);
+  const gBody = matTVec(rot, [0, 0, p.gravity]);
+  const fBody = [-p.lin_drag*vel[0], -p.lin_drag*vel[1], -Ftot - p.lin_drag*vel[2]];
+  const velDot = [
+    fBody[0]/p.mass + gBody[0] - (rates[1]*vel[2] - rates[2]*vel[1]),
+    fBody[1]/p.mass + gBody[1] - (rates[2]*vel[0] - rates[0]*vel[2]),
+    fBody[2]/p.mass + gBody[2] - (rates[0]*vel[1] - rates[1]*vel[0]),
+  ];
+  const ratesDot = [
+    (Mx - (p.Izz - p.Iyy)*rates[1]*rates[2]) / p.Ixx,
+    (My - (p.Ixx - p.Izz)*rates[0]*rates[2]) / p.Iyy,
+    (Mz - (p.Iyy - p.Ixx)*rates[0]*rates[1]) / p.Izz,
+  ];
+  const [q0, q1, q2, q3] = quat;
+  const [pp, qq, rr] = rates;
+  const quatDot = [
+    0.5*(-q1*pp - q2*qq - q3*rr),
+    0.5*( q0*pp + q2*rr - q3*qq),
+    0.5*( q0*qq - q1*rr + q3*pp),
+    0.5*( q0*rr + q1*qq - q2*pp),
+  ];
+  const out = [...posDot, ...velDot, ...quatDot, ...ratesDot];
+  if (residual) {
+    const c = quadStickResidualCorrection(x, pwm, residual);
+    out[3] += c[0]; out[4] += c[1]; out[5] += c[2];
+    out[10] += c[3]; out[11] += c[4]; out[12] += c[5];
+  }
+  return out;
+}
+
+// greybox = { parameter_names:[...], parameters:[...], config:{gravity} } with the
+// stick THETA_NAMES. Input to the returned stepper is the RCIN PWM 4-vector.
+// residual (optional): a StickRidgeResidual spec {W,mu,sd}; null keeps the plain
+// stick RK4 byte-for-byte identical.
+export function makeQuadStickStepper(greybox, dt, residual = null) {
+  const p = {};
+  greybox.parameter_names.forEach((name, i) => { p[name] = greybox.parameters[i]; });
+  p.gravity = (greybox.config && greybox.config.gravity) || 9.81;
+  return (x, pwm) => {
+    const k1 = quadStickRhs(x, pwm, p, residual);
+    const k2 = quadStickRhs(x.map((v, i) => v + 0.5*dt*k1[i]), pwm, p, residual);
+    const k3 = quadStickRhs(x.map((v, i) => v + 0.5*dt*k2[i]), pwm, p, residual);
+    const k4 = quadStickRhs(x.map((v, i) => v + dt*k3[i]), pwm, p, residual);
+    const out = x.map((v, i) => v + (dt/6)*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]));
+    const q = normQuat([out[6], out[7], out[8], out[9]]);
+    out[6] = q[0]; out[7] = q[1]; out[8] = q[2]; out[9] = q[3];
+    return out;
+  };
+}
+
 // greybox = { parameter_names:[...], parameters:[...], config:{gravity} }
 // residual (optional): a RidgeResidual spec {W,mu,sd}; null/undefined keeps the
 // plain grey-box RK4 byte-for-byte identical to the pre-residual code path.

@@ -41,6 +41,14 @@
   },
   {
     "max_abs_alpha_deg": null,
+    "max_abs_theta_deg": 36.27255451870946,
+    "max_speed_mps": 6.4535814969194645,
+    "min_speed_mps": 0.5644228621783064,
+    "mode": "Quadrotor motion-capture 6DOF dataset (pilot control input), 2026-06-12",
+    "vertical_extent_m": 5.75288
+  },
+  {
+    "max_abs_alpha_deg": null,
     "max_abs_theta_deg": 19.722434871213252,
     "max_speed_mps": 5.467087191650694,
     "min_speed_mps": 2.8115149830651402,

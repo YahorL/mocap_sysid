@@ -7,9 +7,11 @@ import numpy as np
 from . import raw_io, align, transforms as tf
 
 DATASET_ID = "quad_mocap_6_12_26"
+STICK_DATASET_ID = "quad_mocap_6_12_26_stick"   # same flight, control command as input
 SAMPLE_RATE_HZ = 240.0
 STATE_NAMES = ("x_n", "y_e", "z_d", "u", "v", "w", "q_w", "q_x", "q_y", "q_z", "p", "q", "r")
 CONTROL_NAMES = ("motor1", "motor2", "motor3", "motor4")     # values = ESC RPM
+STICK_NAMES = ("rcin_roll", "rcin_pitch", "rcin_thr", "rcin_yaw")   # values = RCIN PWM (us)
 MOCAP_NAMES = ("x_n", "y_e", "z_d", "q_w", "q_x", "q_y", "q_z")
 POSE_NAMES = ("x_e", "y_n", "z_u", "q_w", "q_x", "q_y", "q_z")
 EULER_NAMES = ("phi", "theta", "psi")
@@ -109,6 +111,13 @@ def convert_logs(bin_path: Path, bag_dir: Path) -> dict[str, np.ndarray]:
     esc_t_ref = bin_to_ref(log["esc"]["t"])
     rpm = resample_linear(grid, esc_t_ref, log["esc"]["rpm"])
 
+    # --- pilot stick command (RCIN PWM) on grid (BIN -> ref time) ---
+    # Held alongside the motor RPM so the stick-input identification method has a
+    # self-contained input in the NPZ (no raw log needed); it is NOT used by the
+    # motor methods.
+    rcin_t_ref = bin_to_ref(log["rcin"]["t"])
+    stick = resample_linear(grid, rcin_t_ref, log["rcin"]["pwm"])
+
     # --- derive 13-state + euler ---
     state = tf.derive_state(grid, pos_ned, quat_ned, valid=valid)
     euler = np.stack([_euler_from_quat(q) for q in quat_ned], axis=0)
@@ -123,6 +132,7 @@ def convert_logs(bin_path: Path, bag_dir: Path) -> dict[str, np.ndarray]:
         "mocap": mocap,
         "pose": pose,
         "control_meas": rpm,
+        "stick_meas": stick,
         "euler": euler,
         "name": "flight1",
         "align_offset_s": np.array(offset),

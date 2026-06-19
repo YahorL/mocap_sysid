@@ -25,5 +25,5 @@
     "train": "data/quad_mocap_6_12_26_train.npz",
     "validation": "data/quad_mocap_6_12_26_validation.npz"
   },
-  "notes": "Motor inputs are ESC RPM (motors 1-4 on RCOU C9-C12). Mocap pose from Qualisys (/drone1/odom); velocities derived by differentiation. Clock alignment by gyro/mocap-rate cross-correlation."
+  "notes": "Motor inputs are ESC RPM (motors 1-4 on RCOU C9-C12). Mocap pose from Qualisys (/drone1/odom); velocities derived by differentiation. Clock alignment by gyro/mocap-rate cross-correlation. The same flight with the pilot control command (RCIN) as the input is a separate dataset, quad_mocap_6_12_26_stick. Flown in ACRO (manual rate + throttle)."
 }

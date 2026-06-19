@@ -214,19 +214,20 @@ def build_row(predict, val_split: dict, validation_score: float,
         meta = {"name": METHOD_NAME, "description": METHOD_DESCRIPTION,
                 "notes": NOTES, "decision_variables": N_FREE_PARAMS}
     g = group_rmses(val_split, predict, stride=stride)
+    scenario = meta.get("scenario", DATASET_ID)
     return {
         "method": meta["name"],
         "description": meta["description"],
         "implementation_status": "implemented",
         "diverged": False,
-        "backend": "casadi-rk4",
-        "model_family": "quadrotor6dof",
-        "input_channel": "control_meas",
+        "backend": meta.get("backend", "casadi-rk4"),
+        "model_family": meta.get("model_family", "quadrotor6dof"),
+        "input_channel": meta.get("input_channel", "control_meas"),
         "evaluation_mode": "open_loop",
-        "training_scenario": DATASET_ID,
-        "validation_scenario": DATASET_ID,
-        "scenario": DATASET_ID,
-        "scenario_title": SCENARIO_TITLE,
+        "training_scenario": scenario,
+        "validation_scenario": scenario,
+        "scenario": scenario,
+        "scenario_title": meta.get("scenario_title", SCENARIO_TITLE),
         "validation_score": float(validation_score),
         "train_elapsed_s": float(train_elapsed_s),
         "train_cpu_s": float(train_cpu_s),
@@ -271,7 +272,7 @@ def quad_state_segment_to_web(t: np.ndarray, x: np.ndarray, rpm: np.ndarray, nam
 
 
 def _method_trace(method_name: str, predict, val_split: dict, stride: int,
-                  segment_names: list[str] | None) -> dict:
+                  segment_names: list[str] | None, scenario: str = DATASET_ID) -> dict:
     dt = val_split["dt"]
     segments = []
     for index, (x_seg, u_seg) in enumerate(zip(val_split["x_segs"], val_split["u_segs"])):
@@ -284,27 +285,34 @@ def _method_trace(method_name: str, predict, val_split: dict, stride: int,
     return {
         "method": method_name,
         "model_family": "quadrotor6dof",
-        "scenario": DATASET_ID,
+        "scenario": scenario,
         "segments": segments,
     }
 
 
 def write_method_traces(val_split: dict, methods, path: Path, stride: int = 24,
-                        segment_names: list[str] | None = None) -> None:
+                        segment_names: list[str] | None = None,
+                        scenario: str = DATASET_ID) -> None:
     """Write the overlay JSON with one trace per method.
 
-    ``methods`` is a list of ``(method_name, predict)`` pairs; each method's
-    rollout over every validation segment becomes one trace dict. A single
-    ``(name?, theta)`` legacy form is also accepted: if ``methods`` is a raw
-    theta vector it is wrapped as the Quad-GreyBox-OEM method.
+    ``methods`` is a list of ``(method_name, predict)`` pairs, or
+    ``(method_name, predict, method_split)`` triples when a method reads a
+    different input channel than ``val_split`` (e.g. the stick method, whose
+    ``method_split`` swaps ``u_segs`` for the RCIN command). Each method's rollout
+    over every validation segment becomes one trace dict. A single ``(name?,
+    theta)`` legacy form is also accepted: if ``methods`` is a raw theta vector it
+    is wrapped as the Quad-GreyBox-OEM method.
     """
     if not (isinstance(methods, (list, tuple)) and methods and isinstance(methods[0], (list, tuple))):
         # legacy: a raw theta vector for the single OEM method
         theta = methods
         methods = [(METHOD_NAME, make_predictor(np.asarray(theta, float), None,
                                                  val_split["dt"], stride=stride))]
-    traces = [_method_trace(name, predict, val_split, stride, segment_names)
-              for name, predict in methods]
+    traces = []
+    for entry in methods:
+        name, predict = entry[0], entry[1]
+        method_split = entry[2] if len(entry) == 3 else val_split
+        traces.append(_method_trace(name, predict, method_split, stride, segment_names, scenario))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"traces": traces}, indent=2, sort_keys=True) + "\n")
 
