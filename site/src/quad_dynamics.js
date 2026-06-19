@@ -19,9 +19,32 @@ function rotationBodyToInertial(q) {
 function matVec(m, v) { return [m[0][0]*v[0]+m[0][1]*v[1]+m[0][2]*v[2], m[1][0]*v[0]+m[1][1]*v[1]+m[1][2]*v[2], m[2][0]*v[0]+m[2][1]*v[1]+m[2][2]*v[2]]; }
 function matTVec(m, v) { return [m[0][0]*v[0]+m[1][0]*v[1]+m[2][0]*v[2], m[0][1]*v[0]+m[1][1]*v[1]+m[2][1]*v[2], m[0][2]*v[0]+m[1][2]*v[1]+m[2][2]*v[2]]; }
 
+// Learned ridge-residual correction added to the CONTINUOUS RHS, mirroring
+// comparison_suite.RidgeResidual.predict: features = [rpm^2/1e8 (4), body vel
+// (3), body rates (3)] standardized by (f-mu)/sd, prepended with a bias 1, then
+// matmul with W (11x6). Returns the 6-vector [vdot(3), wdot(3)] correction.
+export function quadResidualCorrection(x, rpm, residual) {
+  const f = [
+    (rpm[0] * rpm[0]) / 1e8, (rpm[1] * rpm[1]) / 1e8,
+    (rpm[2] * rpm[2]) / 1e8, (rpm[3] * rpm[3]) / 1e8,
+    x[3], x[4], x[5], x[10], x[11], x[12],
+  ];
+  const zb = [1];
+  for (let i = 0; i < 10; i++) zb.push((f[i] - residual.mu[i]) / residual.sd[i]);
+  const corr = new Array(6).fill(0);
+  for (let r = 0; r < zb.length; r++) {
+    const row = residual.W[r];
+    for (let c = 0; c < 6; c++) corr[c] += zb[r] * row[c];
+  }
+  return corr;
+}
+
 // Continuous-time RHS. p = {mass,Ixx,Iyy,Izz,arm_length,k_thrust,k_torque,lin_drag,
 //   tau_bx,tau_by,tau_bz,gravity}. tau_b* (constant body trim torque) default 0.
-export function quadRhs(x, rpm, p) {
+// residual (optional): a RidgeResidual spec {W,mu,sd}; when present its learned
+// correction is added to the body-velocity (3,4,5) and body-rate (10,11,12)
+// derivatives, matching make_predictor() in comparison_suite.py.
+export function quadRhs(x, rpm, p, residual = null) {
   const vel = [x[3], x[4], x[5]];
   const quat = normQuat([x[6], x[7], x[8], x[9]]);
   const rates = [x[10], x[11], x[12]];
@@ -57,19 +80,27 @@ export function quadRhs(x, rpm, p) {
     0.5*( q0*qq - q1*rr + q3*pp),
     0.5*( q0*rr + q1*qq - q2*pp),
   ];
-  return [...posDot, ...velDot, ...quatDot, ...ratesDot];
+  const out = [...posDot, ...velDot, ...quatDot, ...ratesDot];
+  if (residual) {
+    const c = quadResidualCorrection(x, rpm, residual);
+    out[3] += c[0]; out[4] += c[1]; out[5] += c[2];
+    out[10] += c[3]; out[11] += c[4]; out[12] += c[5];
+  }
+  return out;
 }
 
 // greybox = { parameter_names:[...], parameters:[...], config:{gravity} }
-export function makeQuadGreyboxStepper(greybox, dt) {
+// residual (optional): a RidgeResidual spec {W,mu,sd}; null/undefined keeps the
+// plain grey-box RK4 byte-for-byte identical to the pre-residual code path.
+export function makeQuadGreyboxStepper(greybox, dt, residual = null) {
   const p = {};
   greybox.parameter_names.forEach((name, i) => { p[name] = greybox.parameters[i]; });
   p.gravity = (greybox.config && greybox.config.gravity) || 9.81;
   return (x, rpm) => {
-    const k1 = quadRhs(x, rpm, p);
-    const k2 = quadRhs(x.map((v, i) => v + 0.5*dt*k1[i]), rpm, p);
-    const k3 = quadRhs(x.map((v, i) => v + 0.5*dt*k2[i]), rpm, p);
-    const k4 = quadRhs(x.map((v, i) => v + dt*k3[i]), rpm, p);
+    const k1 = quadRhs(x, rpm, p, residual);
+    const k2 = quadRhs(x.map((v, i) => v + 0.5*dt*k1[i]), rpm, p, residual);
+    const k3 = quadRhs(x.map((v, i) => v + 0.5*dt*k2[i]), rpm, p, residual);
+    const k4 = quadRhs(x.map((v, i) => v + dt*k3[i]), rpm, p, residual);
     const out = x.map((v, i) => v + (dt/6)*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]));
     const q = normQuat([out[6], out[7], out[8], out[9]]);
     out[6] = q[0]; out[7] = q[1]; out[8] = q[2]; out[9] = q[3];

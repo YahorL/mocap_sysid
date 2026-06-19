@@ -15,7 +15,10 @@
   ],
   "control_max_rpm": 18000,
   "methods": [
-    "Quad-GreyBox-OEM"
+    "Quad-NominalGreyBox",
+    "Quad-EquationError-LS",
+    "Quad-GreyBox-OEM",
+    "Quad-RidgeResidual"
   ],
   "models": {
     "greybox": {
@@ -53,6 +56,187 @@
       },
       "config": {
         "gravity": 9.81
+      }
+    },
+    "methods": {
+      "Quad-NominalGreyBox": {
+        "parameters": [
+          1.0,
+          0.011,
+          0.011,
+          0.021,
+          0.2,
+          4e-08,
+          1e-09,
+          0.1,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "residual": null
+      },
+      "Quad-EquationError-LS": {
+        "parameters": [
+          1.0,
+          0.011,
+          0.011,
+          0.021,
+          0.2,
+          1.48e-08,
+          2e-10,
+          0.1,
+          0.0184591514,
+          0.0966627097,
+          -0.0059188004
+        ],
+        "residual": null
+      },
+      "Quad-GreyBox-OEM": {
+        "parameters": [
+          1.0,
+          0.0108305947,
+          0.0103249933,
+          0.0338674813,
+          0.1447520858,
+          1.52e-08,
+          1.95e-08,
+          0.6433349095,
+          0.0070711544,
+          0.0690832809,
+          -0.0399994607
+        ],
+        "residual": null
+      },
+      "Quad-RidgeResidual": {
+        "parameters": [
+          1.0,
+          0.0108305947,
+          0.0103249933,
+          0.0338674813,
+          0.1447520858,
+          1.52e-08,
+          1.95e-08,
+          0.6433349095,
+          0.0070711544,
+          0.0690832809,
+          -0.0399994607
+        ],
+        "residual": {
+          "W": [
+            [
+              1.5584180937132812,
+              0.6615742412123391,
+              0.22343198390551222,
+              0.724361125776109,
+              0.8248224360430715,
+              -13.836008934493872
+            ],
+            [
+              0.7079455547218696,
+              1.8425014304627427,
+              -0.17343863103317733,
+              -14.482563432897711,
+              9.028055649770788,
+              -15.307657952026378
+            ],
+            [
+              -1.2702727080421605,
+              -1.8762568149172514,
+              0.024797657802573175,
+              12.664204216157682,
+              -8.72595792291201,
+              -13.568535341657983
+            ],
+            [
+              -0.4673236217125538,
+              -0.18454444532498926,
+              -1.6690718192072735,
+              -24.527869195136134,
+              21.66210727678629,
+              13.237033168834524
+            ],
+            [
+              1.031567058664182,
+              -0.18428095103740183,
+              1.257970469639449,
+              21.286032430172106,
+              -18.014444529692312,
+              13.700946424848627
+            ],
+            [
+              0.5364603322689635,
+              -0.2852462506856079,
+              -0.6622584339399429,
+              -7.955950758811038,
+              11.688377197792704,
+              -1.0374303649551373
+            ],
+            [
+              0.5675401572988066,
+              1.3204411031010839,
+              -0.9277059098570017,
+              -21.623870482185108,
+              22.503070547773714,
+              -0.6402024868199488
+            ],
+            [
+              0.04567492032780633,
+              0.14464956697007772,
+              -0.052254720148315295,
+              -5.151289071694507,
+              4.330200752580277,
+              -0.2865833976466108
+            ],
+            [
+              2.6445776811122315,
+              2.2851823416936483,
+              2.594236975163163,
+              0.20370526515461626,
+              -1.4696183038436208,
+              -0.6956538972754814
+            ],
+            [
+              -1.4440774112764938,
+              -1.4369610012142633,
+              -1.2622237461939134,
+              1.216032776944843,
+              -0.36668349956901924,
+              -0.1071226883302964
+            ],
+            [
+              0.5634863281013945,
+              -0.24371219052262524,
+              0.21516577740838969,
+              1.9666102512944945,
+              -1.4394042115298942,
+              -0.126439227756788
+            ]
+          ],
+          "mu": [
+            1.656876757851529,
+            1.8593673213173831,
+            1.4768270717606624,
+            1.7775646576232227,
+            0.7251136309775679,
+            0.6607532320634504,
+            -0.10829691909237323,
+            -0.03296125390511983,
+            0.006557170862207349,
+            0.13824945620732587
+          ],
+          "sd": [
+            0.2657017067624279,
+            0.2579337643025265,
+            0.2554035579930048,
+            0.2380702580582971,
+            2.0171859296525034,
+            1.4573516355234826,
+            0.9872425879896803,
+            1.430425864736893,
+            1.5897919447737834,
+            0.5136392366084304
+          ]
+        }
       }
     }
   },
@@ -19242,7 +19426,10 @@
           "stop_s": 2.3,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1679
+            "Quad-NominalGreyBox": 0.2161,
+            "Quad-EquationError-LS": 0.0989,
+            "Quad-GreyBox-OEM": 0.1679,
+            "Quad-RidgeResidual": 0.1041
           }
         },
         {
@@ -19251,7 +19438,10 @@
           "stop_s": 4.3,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.0549
+            "Quad-NominalGreyBox": 0.2059,
+            "Quad-EquationError-LS": 0.0445,
+            "Quad-GreyBox-OEM": 0.0549,
+            "Quad-RidgeResidual": 0.0674
           }
         },
         {
@@ -19260,7 +19450,10 @@
           "stop_s": 6.3,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.138
+            "Quad-NominalGreyBox": 0.2681,
+            "Quad-EquationError-LS": 0.0879,
+            "Quad-GreyBox-OEM": 0.138,
+            "Quad-RidgeResidual": 0.0849
           }
         }
       ]
@@ -50583,7 +50776,10 @@
           "stop_s": 2.0,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2369
+            "Quad-NominalGreyBox": 0.3502,
+            "Quad-EquationError-LS": 0.1372,
+            "Quad-GreyBox-OEM": 0.2369,
+            "Quad-RidgeResidual": 0.1652
           }
         },
         {
@@ -50592,7 +50788,10 @@
           "stop_s": 4.0,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1173
+            "Quad-NominalGreyBox": 0.1837,
+            "Quad-EquationError-LS": 0.0936,
+            "Quad-GreyBox-OEM": 0.1173,
+            "Quad-RidgeResidual": 0.0934
           }
         },
         {
@@ -50601,7 +50800,10 @@
           "stop_s": 8.77,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.5665
+            "Quad-NominalGreyBox": 0.5841,
+            "Quad-EquationError-LS": 0.4162,
+            "Quad-GreyBox-OEM": 0.5665,
+            "Quad-RidgeResidual": 0.4149
           }
         },
         {
@@ -50610,7 +50812,10 @@
           "stop_s": 10.77,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2592
+            "Quad-NominalGreyBox": 0.2085,
+            "Quad-EquationError-LS": 0.0954,
+            "Quad-GreyBox-OEM": 0.2592,
+            "Quad-RidgeResidual": 0.1399
           }
         }
       ]
@@ -82132,7 +82337,10 @@
           "stop_s": 2.32,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.3563
+            "Quad-NominalGreyBox": 0.3725,
+            "Quad-EquationError-LS": 0.1786,
+            "Quad-GreyBox-OEM": 0.3563,
+            "Quad-RidgeResidual": 0.2118
           }
         },
         {
@@ -82141,7 +82349,10 @@
           "stop_s": 8.61,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1204
+            "Quad-NominalGreyBox": 0.2827,
+            "Quad-EquationError-LS": 0.0831,
+            "Quad-GreyBox-OEM": 0.1204,
+            "Quad-RidgeResidual": 0.148
           }
         },
         {
@@ -82150,7 +82361,10 @@
           "stop_s": 11.2,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2037
+            "Quad-NominalGreyBox": 0.2805,
+            "Quad-EquationError-LS": 0.1384,
+            "Quad-GreyBox-OEM": 0.2037,
+            "Quad-RidgeResidual": 0.1598
           }
         }
       ]
@@ -113672,7 +113886,10 @@
           "stop_s": 2.0,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.305
+            "Quad-NominalGreyBox": 0.4077,
+            "Quad-EquationError-LS": 0.2467,
+            "Quad-GreyBox-OEM": 0.305,
+            "Quad-RidgeResidual": 0.2601
           }
         },
         {
@@ -113681,7 +113898,10 @@
           "stop_s": 4.0,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1261
+            "Quad-NominalGreyBox": 0.2396,
+            "Quad-EquationError-LS": 0.089,
+            "Quad-GreyBox-OEM": 0.1261,
+            "Quad-RidgeResidual": 0.1245
           }
         },
         {
@@ -113690,7 +113910,10 @@
           "stop_s": 7.28,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2023
+            "Quad-NominalGreyBox": 0.2571,
+            "Quad-EquationError-LS": 0.1442,
+            "Quad-GreyBox-OEM": 0.2023,
+            "Quad-RidgeResidual": 0.1788
           }
         },
         {
@@ -113699,7 +113922,10 @@
           "stop_s": 9.28,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2276
+            "Quad-NominalGreyBox": 0.2882,
+            "Quad-EquationError-LS": 0.176,
+            "Quad-GreyBox-OEM": 0.2276,
+            "Quad-RidgeResidual": 0.1771
           }
         },
         {
@@ -113708,7 +113934,10 @@
           "stop_s": 11.28,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.3085
+            "Quad-NominalGreyBox": 0.3535,
+            "Quad-EquationError-LS": 0.1754,
+            "Quad-GreyBox-OEM": 0.3085,
+            "Quad-RidgeResidual": 0.1707
           }
         }
       ]
@@ -145230,7 +145459,10 @@
           "stop_s": 2.0,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.3417
+            "Quad-NominalGreyBox": 0.4273,
+            "Quad-EquationError-LS": 0.2122,
+            "Quad-GreyBox-OEM": 0.3417,
+            "Quad-RidgeResidual": 0.2529
           }
         },
         {
@@ -145239,7 +145471,10 @@
           "stop_s": 4.77,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1387
+            "Quad-NominalGreyBox": 0.2124,
+            "Quad-EquationError-LS": 0.0951,
+            "Quad-GreyBox-OEM": 0.1387,
+            "Quad-RidgeResidual": 0.1406
           }
         },
         {
@@ -145248,7 +145483,10 @@
           "stop_s": 11.04,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2247
+            "Quad-NominalGreyBox": 0.3073,
+            "Quad-EquationError-LS": 0.079,
+            "Quad-GreyBox-OEM": 0.2247,
+            "Quad-RidgeResidual": 0.1085
           }
         }
       ]
@@ -176777,7 +177015,10 @@
           "stop_s": 2.0,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.222
+            "Quad-NominalGreyBox": 0.3398,
+            "Quad-EquationError-LS": 0.1586,
+            "Quad-GreyBox-OEM": 0.222,
+            "Quad-RidgeResidual": 0.2139
           }
         },
         {
@@ -176786,7 +177027,10 @@
           "stop_s": 5.22,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.0994
+            "Quad-NominalGreyBox": 0.2197,
+            "Quad-EquationError-LS": 0.0384,
+            "Quad-GreyBox-OEM": 0.0994,
+            "Quad-RidgeResidual": 0.0429
           }
         },
         {
@@ -176795,7 +177039,10 @@
           "stop_s": 7.22,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2304
+            "Quad-NominalGreyBox": 0.3281,
+            "Quad-EquationError-LS": 0.13,
+            "Quad-GreyBox-OEM": 0.2304,
+            "Quad-RidgeResidual": 0.1384
           }
         },
         {
@@ -176804,7 +177051,10 @@
           "stop_s": 9.22,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1112
+            "Quad-NominalGreyBox": 0.2383,
+            "Quad-EquationError-LS": 0.0837,
+            "Quad-GreyBox-OEM": 0.1112,
+            "Quad-RidgeResidual": 0.1396
           }
         },
         {
@@ -176813,7 +177063,10 @@
           "stop_s": 11.22,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1939
+            "Quad-NominalGreyBox": 0.2005,
+            "Quad-EquationError-LS": 0.0866,
+            "Quad-GreyBox-OEM": 0.1939,
+            "Quad-RidgeResidual": 0.1697
           }
         }
       ]
@@ -208342,7 +208595,10 @@
           "stop_s": 2.0,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.2823
+            "Quad-NominalGreyBox": 0.2946,
+            "Quad-EquationError-LS": 0.1546,
+            "Quad-GreyBox-OEM": 0.2823,
+            "Quad-RidgeResidual": 0.1682
           }
         },
         {
@@ -208351,7 +208607,10 @@
           "stop_s": 4.0,
           "split": "validation",
           "scores": {
-            "Quad-GreyBox-OEM": 0.3608
+            "Quad-NominalGreyBox": 0.2591,
+            "Quad-EquationError-LS": 0.1664,
+            "Quad-GreyBox-OEM": 0.3608,
+            "Quad-RidgeResidual": 0.2228
           }
         },
         {
@@ -208360,7 +208619,10 @@
           "stop_s": 7.3,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1157
+            "Quad-NominalGreyBox": 0.1478,
+            "Quad-EquationError-LS": 0.0872,
+            "Quad-GreyBox-OEM": 0.1157,
+            "Quad-RidgeResidual": 0.0872
           }
         }
       ]
@@ -232871,7 +233133,10 @@
           "stop_s": 9.2,
           "split": "train",
           "scores": {
-            "Quad-GreyBox-OEM": 0.1433
+            "Quad-NominalGreyBox": 0.2602,
+            "Quad-EquationError-LS": 0.1374,
+            "Quad-GreyBox-OEM": 0.1433,
+            "Quad-RidgeResidual": 0.1362
           }
         }
       ]

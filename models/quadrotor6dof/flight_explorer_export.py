@@ -36,9 +36,22 @@ from models.aircraft6dof.comparison_suite import (
 )
 from models.aircraft6dof.model import rotation_body_to_inertial
 
-from .comparison_suite import DATASET_ID, METHOD_NAME, evaluate
-from .greybox import THETA_NAMES
-from .greybox_oem_fit import fit_quad_greybox
+from .comparison_suite import (
+    DATASET_ID,
+    METHOD_NAME,
+    evaluate,
+    fit_ridge_residual,
+    make_predictor,
+)
+from .greybox import THETA_NAMES, config_to_theta
+from .greybox_oem_fit import (
+    THETA_BOUNDS_HI,
+    THETA_BOUNDS_LO,
+    MASS_INDEX,
+    equation_error_init,
+    fit_quad_greybox,
+)
+from .model import Quad6DOFConfig
 
 OUTPUT_DEFAULT = ROOT / "site" / "public" / "data" / "flight_explorer_quad.json"
 
@@ -214,12 +227,41 @@ def export(
         "k_torque/Izz": th["k_torque"] / th["Izz"],
     }
 
-    # Per-window open-loop NRMSE of the fitted model (same evaluate() used by the
-    # benchmark), computed on a one-window split.
+    # Companion parameter vectors / residual sharing the exact same train windows
+    # as the OEM fit (the concatenated x_train/rpm_train above). These add the
+    # other three leaderboard methods to the explorer's free-run picker; the OEM
+    # ``models.greybox`` block below is left untouched.
+    theta_nom = config_to_theta(Quad6DOFConfig(mass=mass))
+    theta_eq = np.clip(
+        equation_error_init(x_train, rpm_train, dt_full), THETA_BOUNDS_LO, THETA_BOUNDS_HI
+    )
+    theta_eq[MASS_INDEX] = mass
+    resid = fit_ridge_residual(x_train, rpm_train, dt_full, theta)
+
+    method_specs = [
+        ("Quad-NominalGreyBox", theta_nom, None),
+        ("Quad-EquationError-LS", theta_eq, None),
+        ("Quad-GreyBox-OEM", theta, None),
+        ("Quad-RidgeResidual", theta, resid),
+    ]
+
+    # Per-window open-loop NRMSE for EVERY method (same evaluate() used by the
+    # benchmark), computed on a one-window split with each method's predictor.
+    predictors = {name: make_predictor(th, r, dt_full) for name, th, r in method_specs}
     window_rows: list[tuple[int, int, str, dict]] = []
     for s, e, split in windows:
-        metrics = evaluate({"x_segs": [x[s:e]], "u_segs": [rpm[s:e]], "dt": dt_full}, theta)
-        scores = {METHOD_NAME: round(float(metrics["nrmse_overall"]), 4)}
+        scores = {
+            name: round(
+                float(
+                    evaluate(
+                        {"x_segs": [x[s:e]], "u_segs": [rpm[s:e]], "dt": dt_full},
+                        predictors[name],
+                    )["nrmse_overall"]
+                ),
+                4,
+            )
+            for name, _, _ in method_specs
+        }
         window_rows.append((s, e, split, scores))
 
     n_val = sum(1 for _, _, split in windows if split == "validation")
@@ -264,13 +306,26 @@ def export(
         "control_labels": list(CONTROL_LABELS),
         "control_signed": [False, False, False, False],
         "control_max_rpm": CONTROL_MAX_RPM,
-        "methods": [METHOD_NAME],
+        "methods": [name for name, _, _ in method_specs],
         "models": {
             "greybox": {
                 "parameter_names": list(THETA_NAMES),
                 "parameters": np.round(theta, 10).tolist(),
                 "ratios": {k: float(v) for k, v in ratios.items()},
                 "config": {"gravity": GRAVITY},
+            },
+            # Per-method parameter vectors (and optional learned residual) sharing
+            # the parameter_names above. The JS picks the spec by method name.
+            "methods": {
+                name: {
+                    "parameters": np.round(th, 10).tolist(),
+                    "residual": (
+                        None
+                        if r is None
+                        else {"W": r.W.tolist(), "mu": r.mu.tolist(), "sd": r.sd.tolist()}
+                    ),
+                }
+                for name, th, r in method_specs
             },
         },
         "flights": flights,
